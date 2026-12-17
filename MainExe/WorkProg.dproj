@@ -106,10 +106,11 @@
         <VerInfo_MinorVer>13</VerInfo_MinorVer>
         <VerInfo_AutoIncVersion>true</VerInfo_AutoIncVersion>
         <BT_BuildType>Debug</BT_BuildType>
-        <VerInfo_Build>25</VerInfo_Build>
-        <VerInfo_Keys>CompanyName=;FileVersion=2.13.0.25;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProductVersion=2.1.0.0;Comments=;ProgramID=com.embarcadero.WorkProg;FileDescription=WorkProg;ProductName=WorkProg</VerInfo_Keys>
+        <VerInfo_Build>24</VerInfo_Build>
+        <VerInfo_Keys>CompanyName=;FileVersion=2.13.777.24;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProductVersion=2.1.0.0;Comments=;ProgramID=com.embarcadero.WorkProg;FileDescription=WorkProg;ProductName=WorkProg</VerInfo_Keys>
         <DCC_MapFile>3</DCC_MapFile>
         <VerInfo_MajorVer>2</VerInfo_MajorVer>
+        <VerInfo_Release>777</VerInfo_Release>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1_Win64)'!=''">
         <AppDPIAwarenessMode>PerMonitorV2</AppDPIAwarenessMode>
@@ -126,14 +127,14 @@
     <PropertyGroup Condition="'$(Cfg_2_Win32)'!=''">
         <VerInfo_DLL>true</VerInfo_DLL>
         <Manifest_File>$(BDS)\bin\default_app.manifest</Manifest_File>
-        <VerInfo_Keys>CompanyName=;FileVersion=2.13.0.24;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProductVersion=3.0.0.0;Comments=;ProgramID=com.embarcadero.WorkProg;FileDescription=WorkProg;ProductName=WorkProg</VerInfo_Keys>
+        <VerInfo_Keys>CompanyName=;FileVersion=2.13.0.31;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProductVersion=3.0.0.0;Comments=;ProgramID=com.embarcadero.WorkProg;FileDescription=WorkProg;ProductName=WorkProg</VerInfo_Keys>
         <UsePackages>true</UsePackages>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <BT_BuildType>Debug</BT_BuildType>
         <VerInfo_AutoIncVersion>true</VerInfo_AutoIncVersion>
         <VerInfo_MinorVer>13</VerInfo_MinorVer>
         <VerInfo_MajorVer>2</VerInfo_MajorVer>
-        <VerInfo_Build>24</VerInfo_Build>
+        <VerInfo_Build>31</VerInfo_Build>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_2_Win64)'!=''">
         <AppDPIAwarenessMode>PerMonitorV2</AppDPIAwarenessMode>

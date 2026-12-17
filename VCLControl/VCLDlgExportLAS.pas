@@ -85,7 +85,7 @@ implementation
 
 {$R *.dfm}
 
-uses Math;
+uses Math, Xml.XMLDoc, ExportMetaData;
 
 { TFormExportLASP3 }
 
@@ -103,9 +103,10 @@ end;
 
 procedure TFormExportLASP3.GenerateNames(excludeOnlyEqal: boolean);
  var
-  s, dg, aq: string;
+  s, dg, aq, mnem: string;
   i, cnt, findCnt: Integer;
   n: IXMLNode;
+  mnems: IXMLDocument;
   function IsUniqe(const idel: Integer): Boolean;
    var
     a, nms: TArray<string>;
@@ -171,15 +172,24 @@ procedure TFormExportLASP3.GenerateNames(excludeOnlyEqal: boolean);
      end;
   end;
 begin
+  mnems := NewXMLDocument;
+  mnems.LoadFromFile(ExtractFilePath(ParamStr(0)) + 'Devices\ExpMetaData.xml');
+  SetLength(lasf, 0);
   SetLength(lasf, Length(flds));
   for i := 0 to High(flds) do with lasf[i] do
     begin
       aq := lbAq.Text;
       dg := lbDg.Text;
       namPath := flds[i].FullName.Split(['.'], TStringSplitOptions.ExcludeEmpty);
-      if TXMLDataSet(ids).TryGetX(flds[i].FullName, n) then
+      if TXMLDataSet(ids.DataSet).TryGetX(flds[i].FullName, n) then
        begin
-        if n.HasAttribute(AT_TITLE) then
+        if TryGetExportMnem(n, mnems.DocumentElement, mnem) then
+         begin
+          exclude := True;
+          lf.Mnem := mnem;
+          lf.Description := string.Join('-', namPath);
+         end
+        else if n.HasAttribute(AT_TITLE) then
          begin
           exclude := True;
           lf.Mnem := n.Attributes[AT_TITLE];

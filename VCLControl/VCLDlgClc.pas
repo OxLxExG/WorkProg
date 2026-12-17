@@ -2,7 +2,7 @@ unit VCLDlgClc;
 
 interface
 
-uses debug_except, ExtendIntf, DockIForm, PluginAPI, Container, RootImpl, DeviceIntf, DataSetIntf, XMLDataSet, RootIntf,
+uses FileCachImpl, debug_except, ExtendIntf, DockIForm, PluginAPI, Container, RootImpl, DeviceIntf, DataSetIntf, XMLDataSet, RootIntf,
   Xml.XMLIntf, System.TypInfo, System.Threading,  System.IOUtils,  Math,
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes, Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ComCtrls;
@@ -58,7 +58,8 @@ function FindStat(NRead, Count: int64; tBegin: TDateTime): TStatistic;
 begin
   Result.NRead := NRead;
   Result.TimeFromBegin := Now - tBegin;
-  Result.ProcRun := Result.NRead/Count*100;
+  if Count > 0 then Result.ProcRun := Result.NRead/Count*100
+  else Result.ProcRun := 100;
   // speed
   if Result.TimeFromBegin > 0 then Spd := Result.NRead / Result.TimeFromBegin else Spd := 0;
   Result.Speed := Spd/1024/1024 /24/3600; // MB/sec
@@ -84,7 +85,7 @@ function TFormDlgClc.GetDataSet: TXMLDataSet;
 begin
   if not Assigned(FIDataSet) then
    begin
-    TXMLDataSet.Get(FModul, FIDataSet, False);
+    TXMLDataSet.CreateNew(FModul, FIDataSet, False);
     TXMLDataSet(FIDataSet.DataSet).XMLSection;
    end;
   Result := TXMLDataSet(FIDataSet.DataSet)
@@ -104,32 +105,41 @@ begin
    var
     CapturedException : Exception;
     cnt, n: Int64;
-    nread, npack, i, nk: Integer;
+    npack, nk: Integer;
     buf: TArray<Byte>;
-    PRead, pout: PByte;
+    ds: TXMLDataSet;
   begin
+      n := 0;
+      cnt := 0;
+      FBeginTime := Now;
       try
-       cnt := (DataSet.FileData.Size div DataSet.RecordLength) * DataSet.RecordLength;
+       ds := DataSet;
+       if (ds.RecordLength <= 0) or (ds.CalcDataLen = 0) then
+         raise EFrmDlgClc.Create('Invalid device or calculated record length');
+       cnt := (ds.FileData.Size div ds.RecordLength) * ds.RecordLength;
        n := 0;
-       npack := Min(cnt div DataSet.RecordLength, BUFLEN div DataSet.CalcDataLen);
-       SetLength(buf, npack* DataSet.CalcDataLen);
-       DataSet.FileData.Position := 0;
+       npack := Max(1, BUFLEN div ds.CalcDataLen);
        FBeginTime := Now;
-       repeat
-        nread := DataSet.FileData.Read(npack*DataSet.RecordLength, Pointer(PRead));
-        nk := nread div DataSet.RecordLength;
-        pout := @buf[0];
-        for i := 0 to nk-1 do
+       while (n < cnt) and not FTerminated do
+       begin
+         nk := ds.CalcRecords(n div ds.RecordLength,
+           Min(Int64(npack), (cnt - n) div ds.RecordLength), buf,
+           function: Boolean
+           begin
+             Result := FTerminated;
+           end);
+         if nk = 0 then
          begin
-          if FTerminated then break;
-          DataSet.CalcData(PRead, pout);
-          inc(PRead, DataSet.RecordLength);
-          inc(pout, DataSet.CalcDataLen);
+           if FTerminated then Break;
+           raise EFrmDlgClc.Create('Device data ended before calculation completed');
          end;
-        DataSet.ClcData.Write(DataSet.CalcDataLen*nk, @buf[0], -1, False);
-        inc(n, nread);
-        RunEvent(carOk, FindStat(n, cnt, FBeginTime));
-       until FTerminated or (cnt <= n) or (nread = 0);
+         // Explicit output offset preserves DEV/CLC row correspondence.
+         if ds.ClcData.Write(Length(buf), @buf[0],
+           (n div ds.RecordLength) * ds.CalcDataLen, False) <> Length(buf) then
+           raise EFrmDlgClc.Create('Incomplete calculated data write');
+         Inc(n, Int64(nk) * ds.RecordLength);
+         RunEvent(carOk, FindStat(n, cnt, FBeginTime));
+       end;
        if FTerminated then RunEvent(carTerminate, FindStat(n, cnt, FBeginTime))
        else RunEvent(carEnd, FindStat(n, cnt, FBeginTime));
       except
@@ -175,11 +185,8 @@ end;
 procedure TFormDlgClc.btStartClick(Sender: TObject);
 begin
   EBaseException.NeedShowDialog();
-  if TFile.Exists(DataSet.CLCFileName) then
-   begin
-    FIDataSet := nil;
-    TFile.Delete(DataSet.CLCFileName);
-   end;
+  // Keep the shared handle used by open graphs and tables.
+  (DataSet.ClcData as TFileData).Truncate;
   UpdateControls(False);
   FTerminated := False;
   Run;

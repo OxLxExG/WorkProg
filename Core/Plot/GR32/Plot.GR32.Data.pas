@@ -33,6 +33,7 @@ type
   TWaveShowGraph = class(TIObject, IParamMouseEdit)
     Owner: TGR32GraphicData;
     Bitmap: TBitmap32;
+    procedure DrawAmplitudeAxis(Param: TWaveParam; BaseY: Integer);
     constructor Create(AOwner: TGR32GraphicData; Y: Integer);
     destructor Destroy; override;
     procedure DoMouseMove(X, Y: Integer);
@@ -274,6 +275,67 @@ begin
   inherited;
 end;
 
+procedure TWaveShowGraph.DrawAmplitudeAxis(Param: TWaveParam; BaseY: Integer);
+var
+  Target: TBitmap32;
+  K, LowValue, HighValue, Step, Magnitude, TickValue, PixelY: Double;
+  TopY, BottomY, AxisX, TickY, TextY, TextX, TextHeight: Integer;
+  LabelText: string;
+  TextColor, BackColor: TColor32;
+begin
+  K := Param.KoeffGamma;
+  if IsNan(K) or IsInfinite(K) or (K = 0) or
+    IsNan(Param.ZeroGamma) or IsInfinite(Param.ZeroGamma) then Exit;
+  Target := Owner.FBitmap;
+  TextHeight := Target.TextHeight('0');
+  if (Target.Width < 40) or (Target.Height < TextHeight) then Exit;
+  // The profile uses signed-byte screen offsets after gamma transformation.
+  TopY := Max(0, BaseY - 128);
+  BottomY := Min(Target.Height - 1, BaseY + 127);
+  if BottomY <= TopY then Exit;
+  LowValue := (TopY - Double(BaseY)) / K - Param.ZeroGamma;
+  HighValue := (BottomY - Double(BaseY)) / K - Param.ZeroGamma;
+  if LowValue > HighValue then
+  begin
+    TickValue := LowValue;
+    LowValue := HighValue;
+    HighValue := TickValue;
+  end;
+  Step := Max(TextHeight * 2, 30) / Abs(K);
+  if IsNan(Step) or IsInfinite(Step) or (Step <= 0) then Exit;
+  Magnitude := Power(10, Floor(Log10(Step)));
+  Step := Step / Magnitude;
+  if Step <= 1 then Step := 1
+  else if Step <= 2 then Step := 2
+  else if Step <= 5 then Step := 5
+  else Step := 10;
+  Step := Step * Magnitude;
+  if (Step <= 0) or IsInfinite(LowValue) or IsInfinite(HighValue) then Exit;
+  AxisX := Target.Width - 8;
+  TextColor := Color32(StyleServices.GetStyleFontColor(sfWindowTextNormal));
+  BackColor := Color32(StyleServices.GetStyleColor(scWindow));
+  Target.VertLineTS(AxisX, TopY, BottomY, TextColor);
+  // Bounded loop also protects against floating-point increments losing precision.
+  TickValue := Ceil(LowValue / Step) * Step;
+  for var I := 0 to 20 do
+  begin
+    if TickValue > HighValue + Step * 1E-8 then Break;
+    PixelY := BaseY + (TickValue + Param.ZeroGamma) * K;
+    TickY := Round(PixelY);
+    if (TickY >= TopY) and (TickY <= BottomY) then
+    begin
+      if Abs(TickValue) < Step * 1E-8 then LabelText := '0'
+      else LabelText := FloatToStrF(TickValue, ffGeneral, 6, 0);
+      TextX := Max(0, AxisX - 7 - Target.TextWidth(LabelText));
+      TextY := EnsureRange(TickY - TextHeight div 2, 0, Target.Height - TextHeight);
+      Target.FillRectS(TextX, TextY, AxisX - 5, TextY + TextHeight, BackColor);
+      Target.RenderText(TextX, TextY, LabelText, 1, TextColor);
+      Target.HorzLineTS(AxisX - 4, TickY, AxisX + 3, TextColor);
+    end;
+    TickValue := TickValue + Step;
+  end;
+end;
+
 procedure TWaveShowGraph.DoMouseMove(X, Y: Integer);
 var
   p: TWaveParam;
@@ -310,10 +372,10 @@ begin
             // Единая формула обратного пересчета в пиксели без if/else
             Ye := Round(pp2mm * Owner.Graph.YScale * SignY * (Yold - Owner.Graph.YTopScreen + p.DeltaY));
             var DataLength := Length(X);
-            SetLength(pntrs, DataLength);
-
             if DataLength > 0 then
             begin
+              // Samples occupy sectors [i, i + 1), as in the image renderer.
+              SetLength(pntrs, DataLength + 1);
               // 1. Предрасчет констант, которые не меняются внутри цикла
               var FactorX := pp2mm * p.ScaleX;       // Вычисляем один раз вместо тысяч
               var BaseX := -p.DeltaX * FactorX;      // Начальное смещение для i = 0
@@ -326,6 +388,9 @@ begin
                 pntrs[i].X := BaseX + i * FactorX;
                 pntrs[i].Y := Ye + X[i];
               end;
+              // Extend the final sample to the right edge of the final sector.
+              pntrs[DataLength].X := BaseX + DataLength * FactorX;
+              pntrs[DataLength].Y := pntrs[DataLength - 1].Y;
             end;
           end;
         end);
@@ -334,6 +399,8 @@ begin
         pntrs := VertexReduction(pntrs);
         DrawLineParametr(Owner.FBitmap, p, pntrs);
         DrawLineParametr(Owner.FBitmap, clBlack32, [TfloatPoint.Create(0, Ye), TfloatPoint.Create(owner.ClientRect.Width, Ye)]);
+        if Length(Owner.FLastHitWaveParametrs) = 1 then
+          DrawAmplitudeAxis(p, Ye);
       end;
     end;
   Owner.Paint;

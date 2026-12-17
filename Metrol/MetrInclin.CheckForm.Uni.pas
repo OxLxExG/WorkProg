@@ -235,7 +235,7 @@ procedure TFormCheckUni.TreeGetText(Sender: TBaseVirtualTree; Node: PVirtualNode
 begin
   CellText := '';
   var p: PNodeExData := Sender.GetNodeData(Node);
-  if not Assigned(p.XMNode) then Exit;
+  if not Assigned(p.XMNode) or (Column < 0) then Exit;
   CellText := FColumns.Get(Column, p.XMNode);
 end;
 

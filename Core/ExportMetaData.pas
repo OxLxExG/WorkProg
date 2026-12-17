@@ -6,6 +6,8 @@ uses System.SysUtils, Xml.XMLIntf ,System.Classes, tools, Xml.XMLDoc, FileDataSe
 
 procedure ExportMetaDataToTxt(const fileName: string; root: IXMLNode; TimeStart: TDateTime);
 
+function TryGetExportMnem(devNode, mnems: IXMLNode; out mnem: string): Boolean;
+
 implementation
 
 
@@ -71,10 +73,24 @@ begin
   var n := DevNode.ParentNode;
   for var i := High(apath) downto 0 do
    begin
+    if not Assigned(n) then Exit(False);
     if n.NodeName <> apath[i] then Exit(False);
     n := n.ParentNode;
    end;
   Result := True;
+end;
+
+function TryGetExportMnem(devNode, mnems: IXMLNode; out mnem: string): Boolean;
+begin
+  mnem := '';
+  Result := False;
+  if not Assigned(devNode) or not Assigned(mnems) then Exit;
+  for var item in XEnum(mnems) do
+    if (item.NodeType = ntElement) and isMnem(devNode, item) then
+     begin
+      mnem := item.NodeName;
+      Exit(True);
+     end;
 end;
 
 function AddMd(devNode:IXMLNode; const mnem: string; Offset: Integer = -1): string;
@@ -118,9 +134,10 @@ begin
    begin
     if n.HasAttribute(AT_TIP) and n.HasAttribute(AT_INDEX) then
      begin
-      for var mnem in Xenum(xdoc.DocumentElement) do if (mnem.NodeType = ntElement) and isMnem(n,mnem) then
+      var mnem: string;
+      if TryGetExportMnem(n, xdoc.DocumentElement, mnem) then
        begin
-        Add(AddMd(n, mnem.NodeName));
+        Add(AddMd(n, mnem));
         Exit;
        end;
        Add(AddMd(n, getMnem(n, root)));

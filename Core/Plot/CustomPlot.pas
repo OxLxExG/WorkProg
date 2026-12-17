@@ -551,18 +551,27 @@ type
   TGammaProp = type string;
 
 {$IFDEF ENG_VERSION}
-  [EnumCaptions('intensity, amplitude, VAC')]
+  [EnumCaptions('Custom, Density, Aqua, Bipolar, Caliper, Oil and gas, Iron, Gray')]
 {$ELSE}
-  [EnumCaptions('интенсивность, амплитуда, ВАК')]
+  [EnumCaptions('Пользовательская, Плотность, Водная, Биполярная, Каверномер, Нефть и газ, Железо, Серая')]
 {$ENDIF}
-  TWaveStyle = (wsGamma, wsColor, wsBAK);
+  TWaveStyle = (wsGamma, wsPlotn, wsAqu, wsBi, wsCalip, wsOilGaz, wsIron, wsGray);
 
   TWaveParam = class(TXScalableParam)
   private
     FGamma: TGamma;
+    FTemplateGamma: TGamma;
     FWaveStyle: TWaveStyle;
     FZeroGamma: Double;
     FKoefGamma: Double;
+
+    FStoredNodes: string;
+    FStoredGammaExp: Single;
+    FStoredContrast: Integer;
+    FStoredPresetIdx: Integer;
+    FIsFKD: Boolean;
+
+    function GetGamma: TGamma;
     procedure SetGamma(const Value: TGamma);
     procedure SetGammaStr(const Value: TGammaProp);
     function GetGammaStr: TGammaProp;
@@ -571,7 +580,8 @@ type
     procedure SetZeroGamma(const Value: Double);
   public
     constructor Create(Collection: TCollection); override;
-    property Gamma: TGamma read FGamma write SetGamma;
+    function AutoScaleAmplitude: Boolean;
+    property Gamma: TGamma read GetGamma write SetGamma;
   published
 {$IFDEF ENG_VERSION}
     [ShowProp('Palette')]
@@ -580,9 +590,9 @@ type
 {$ENDIF}
     property GammaStr: TGammaProp read GetGammaStr write SetGammaStr;
 {$IFDEF ENG_VERSION}
-    [ShowProp('Render type')]
+    [ShowProp('Palette template')]
 {$ELSE}
-    [ShowProp('Тип отриствки')]
+    [ShowProp('Шаблон палитры')]
 {$ENDIF}
     property WaveStyle: TWaveStyle read FWaveStyle write SetWaveStyle default wsGamma;
 {$IFDEF ENG_VERSION}
@@ -597,6 +607,16 @@ type
     [ShowProp('Смещение Нуля')]
 {$ENDIF}
     property ZeroGamma: Double read FZeroGamma write SetZeroGamma;
+
+    [ShowProp('ФКД')]
+    property IsFKD: Boolean read FIsFKD write FIsFKD;
+
+    // === Скрытые свойства для сохранения состояния TJDTypeFormGamma ===
+    // Без атрибута [ShowProp] они скрыты из инспектора, но сохраняются Delphi!
+    property StoredNodes: string read FStoredNodes write FStoredNodes;
+    property StoredGammaExp: Single read FStoredGammaExp write FStoredGammaExp;
+    property StoredContrast: Integer read FStoredContrast write FStoredContrast;
+    property StoredPresetIdx: Integer read FStoredPresetIdx write FStoredPresetIdx;
   end;
 
   TStringParam = class(TGraphPar)
@@ -940,10 +960,123 @@ type
 
 function FindBestScale(Scale: Double): Double;
 
+function CreateWaveGamma(Style: TWaveStyle): TGamma;
+
 implementation
 
 uses
-  System.Math, Winapi.CommCtrl, FileDataSet;
+  System.Math, Winapi.CommCtrl, FileDataSet, Plot.VirtualData;
+
+function CreateWaveGamma(Style: TWaveStyle): TGamma;
+type
+  TColorStop = record
+    Pos: Single;
+    Color: TAlphaColor;
+  end;
+const
+  PlotnStops: array[0..6] of TColorStop = (
+    (Pos: 0.00; Color: $FF0D0502),
+    (Pos: 0.18; Color: $FF3D1603),
+    (Pos: 0.38; Color: $FF8C3504),
+    (Pos: 0.58; Color: $FFD96E04),
+    (Pos: 0.78; Color: $FFF5A816),
+    (Pos: 0.92; Color: $FFFDE047),
+    (Pos: 1.00; Color: $FFFFFAE8)
+  );
+  AquStops: array[0..5] of TColorStop = (
+    (Pos: 0.00; Color: $FF020B24),
+    (Pos: 0.22; Color: $FF0D3880),
+    (Pos: 0.45; Color: $FF1D6FD6),
+    (Pos: 0.70; Color: $FF4CC9F0),
+    (Pos: 0.88; Color: $FFBBF2F6),
+    (Pos: 1.00; Color: $FFFFFFFF)
+  );
+  BiStops: array[0..4] of TColorStop = (
+    (Pos: 0.00; Color: $E61E3A8A),
+    (Pos: 0.45; Color: $B493C5FD),
+    (Pos: 0.50; Color: $28F8FAFC),
+    (Pos: 0.55; Color: $B4FDBA74),
+    (Pos: 1.00; Color: $F09A3412)
+  );
+  CalipStops: array[0..6] of TColorStop = (
+    (Pos: 0.00; Color: $FF000080),
+    (Pos: 0.15; Color: $FF0020D0),
+    (Pos: 0.35; Color: $FF00C0F0),
+    (Pos: 0.50; Color: $FF00E020),
+    (Pos: 0.70; Color: $FFFCEE0A),
+    (Pos: 0.88; Color: $FFF97316),
+    (Pos: 1.00; Color: $FFE11D48)
+  );
+  OilGazStops: array[0..4] of TColorStop = (
+    (Pos: 0.00; Color: $C878716C),
+    (Pos: 0.30; Color: $B4A8A29E),
+    (Pos: 0.50; Color: $96FBBF24),
+    (Pos: 0.75; Color: $DCF59E0B),
+    (Pos: 1.00; Color: $F0EF4444)
+  );
+  IronStops: array[0..5] of TColorStop = (
+    (Pos: 0.00; Color: $FF000000),
+    (Pos: 0.20; Color: $FF3B0764),
+    (Pos: 0.45; Color: $FFC026D3),
+    (Pos: 0.70; Color: $FFEA580C),
+    (Pos: 0.88; Color: $FFFDE047),
+    (Pos: 1.00; Color: $FFFFFFFF)
+  );
+  GrayStops: array[0..1] of TColorStop = (
+    (Pos: 0.00; Color: $FF000000),
+    (Pos: 1.00; Color: $FFFFFFFF)
+  );
+  function Interpolate(const Stops: array of TColorStop; Density: Boolean): TGamma;
+  var
+    I, S: Integer;
+    Norm, Span, LocalT, SmoothT: Single;
+    PrevStop, NextStop: TColorStop;
+    C1, C2: TAlphaColor;
+    A1, R1, G1, B1, A2, R2, G2, B2: Byte;
+  begin
+    for I := 0 to 255 do
+    begin
+      Norm := I / 255.0;
+      if Density then Norm := Power(Norm, 1.0 / 1.05);
+      PrevStop := Stops[0];
+      NextStop := Stops[High(Stops)];
+      for S := 0 to High(Stops) - 1 do
+        if (Norm >= Stops[S].Pos) and (Norm <= Stops[S + 1].Pos) then
+        begin
+          PrevStop := Stops[S];
+          NextStop := Stops[S + 1];
+          Break;
+        end;
+      Span := NextStop.Pos - PrevStop.Pos;
+      if Span > 0.0001 then LocalT := (Norm - PrevStop.Pos) / Span
+      else LocalT := 0;
+      SmoothT := LocalT * LocalT * (3.0 - 2.0 * LocalT);
+      C1 := PrevStop.Color;
+      C2 := NextStop.Color;
+      A1 := (C1 shr 24) and $FF; R1 := (C1 shr 16) and $FF;
+      G1 := (C1 shr 8) and $FF; B1 := C1 and $FF;
+      A2 := (C2 shr 24) and $FF; R2 := (C2 shr 16) and $FF;
+      G2 := (C2 shr 8) and $FF; B2 := C2 and $FF;
+      Result[I - 128] := Integer(
+        (Round(A1 + (A2 - A1) * SmoothT) shl 24) or
+        (Round(R1 + (R2 - R1) * SmoothT) shl 16) or
+        (Round(G1 + (G2 - G1) * SmoothT) shl 8) or
+        Round(B1 + (B2 - B1) * SmoothT));
+    end;
+  end;
+begin
+  case Style of
+    wsPlotn: Result := Interpolate(PlotnStops, True);
+    wsAqu: Result := Interpolate(AquStops, False);
+    wsBi: Result := Interpolate(BiStops, False);
+    wsCalip: Result := Interpolate(CalipStops, False);
+    wsOilGaz: Result := Interpolate(OilGazStops, False);
+    wsIron: Result := Interpolate(IronStops, False);
+    wsGray: Result := Interpolate(GrayStops, False);
+  else
+    raise EArgumentException.Create('The custom palette is stored on the parameter');
+  end;
+end;
 
 function FindBestScale(Scale: Double): Double;
 var
@@ -1782,6 +1915,17 @@ begin
     FGamma[i] := $7FFF0000 + (i div 2) * $100 + i div 2;
   for i := 0 to 127 do
     FGamma[i] := $7F0000FF + ((255 - i) div 2) * $10000 + ((255 - i) div 2) * $100;
+
+  FStoredNodes := '';
+  FStoredGammaExp := 1.0;
+  FStoredContrast := 0;
+  FStoredPresetIdx := 0;
+end;
+
+function TWaveParam.GetGamma: TGamma;
+begin
+  if FWaveStyle = wsGamma then Result := FGamma
+  else Result := FTemplateGamma;
 end;
 
 function TWaveParam.GetGammaStr: TGammaProp;
@@ -1814,6 +1958,46 @@ begin
   NotifyCollumn;
 end;
 
+function TWaveParam.AutoScaleAmplitude: Boolean;
+var
+  Reader: TWaveVirtualDataReader;
+  DataLink: IDataLink;
+  FirstRecord, LastRecord, SavedRecNo: Integer;
+  Lo, Hi, FoundY, NewZero, NewScale: Double;
+  DS: TDataSet;
+begin
+  Result := False;
+  if not Assigned(Link) or not Supports(Link, IDataLink, DataLink) then Exit;
+  DS := Link.DataSet;
+  if not Assigned(DS) then Exit;
+  DS.Open;
+  if DS.IsEmpty then Exit;
+  SavedRecNo := DS.RecNo;
+  DS.DisableControls;
+  Reader := TWaveVirtualDataReader.Create;
+  try
+    FirstRecord := DataLink.IndexOfY(Min(Graph.YTopScreen, Graph.YButtomScreen) - DeltaY, fndLower, FoundY);
+    LastRecord := DataLink.IndexOfY(Max(Graph.YTopScreen, Graph.YButtomScreen) - DeltaY, fndHiger, FoundY);
+    if (FirstRecord < 0) or (LastRecord < 0) then Exit;
+    if not Reader.GetValueRange(DS, Link.FieldX.FullName,
+      Min(FirstRecord, LastRecord), Max(FirstRecord, LastRecord), Lo, Hi) then Exit;
+    NewZero := -(Lo / 2 + Hi / 2);
+    if Hi > Lo then NewScale := 127 / (Hi / 2 - Lo / 2)
+    else NewScale := 1;
+    if IsNan(NewScale) or IsInfinite(NewScale) or (NewScale <= 0) or
+      (NewScale > MaxSingle) or (Abs(NewZero) > MaxSingle) then Exit;
+    // Publish both values together so no intermediate transform is rendered.
+    FZeroGamma := NewZero;
+    FKoefGamma := -NewScale;
+    NotifyCollumn;
+    Result := True;
+  finally
+    Reader.Free;
+    if SavedRecNo > 0 then DS.RecNo := SavedRecNo;
+    DS.EnableControls;
+  end;
+end;
+
 procedure TWaveParam.SetKoefGamma(const Value: Double);
 begin
   FKoefGamma := Value;
@@ -1822,6 +2006,8 @@ end;
 
 procedure TWaveParam.SetWaveStyle(const Value: TWaveStyle);
 begin
+  if FWaveStyle = Value then Exit;
+  if Value <> wsGamma then FTemplateGamma := CreateWaveGamma(Value);
   FWaveStyle := Value;
   NotifyCollumn;
 end;

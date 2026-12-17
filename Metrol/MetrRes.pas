@@ -9,7 +9,7 @@ uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes, Vcl.Graphics, Xml.XMLIntf,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, VirtualTrees, Vcl.StdCtrls, Vcl.ExtCtrls, Winapi.ActiveX,
   Vcl.Menus,  RootImpl, StolBKIntf,  System.UITypes,  JDtools, VerySimple.Lua.Lib,
-  Vcl.PlatformDefaultStyleActnCtrls, Vcl.ActnPopup, JvExControls, JvInspector;
+  Vcl.PlatformDefaultStyleActnCtrls, Vcl.ActnPopup, JvExControls, JvInspector, VirtualTrees.BaseAncestorVCL, VirtualTrees.BaseTree, VirtualTrees.AncestorVCL;
 
 type
   TFormRes = class(TFormMetrolog)

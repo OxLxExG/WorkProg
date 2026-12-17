@@ -44,7 +44,7 @@ uses CustomPlot.DataLink, Plot.GR32.Tools,
 
 implementation
 
-uses Plot.GR32.Data;
+uses Plot.GR32.Data, Plot.VirtualData;
 
 {$REGION 'TGR32GraphicInfo'}
 
@@ -104,323 +104,6 @@ begin
   //Paint//?
 end;
 
-//procedure TGR32GraphicInfo.Render;
-//var
-//  p: TGraphPar;
-//  YFrom, pp2mm: Double;
-//  pss: ILineDataLink;
-//
-//  // Переменные для автоматического расчета строк таблицы
-//  CurrentX: Integer;
-//  ValueStr: string;
-//  HalfRowsCount: Integer;
-//  CenterY: Integer;
-//
-//  const HeaderHeight = 20;    // Высота, зарезервированная под заголовки (в пикселях)
-//  const RowHeight = 16;       // Высота одной строки текста
-//  const FixedColWidth = 130;  // Фиксированная ширина колонки
-//  const TextPadding = 4;      // Отступ внутри ячейки, чтобы текст не прилипал к границам
-//begin
-//  // 1. Очистка фона
-//  FBitmap.FillRect(0, 0, FBitmap.Width, FBitmap.Height, Color32(StyleServices.GetStyleColor(scTreeView)));
-//
-//  // Вычисляем доступную высоту для данных (за вычетом шапки)
-//  var AvailableHeight := FBitmap.Height - HeaderHeight;
-//  if AvailableHeight <= RowHeight then Exit;
-//
-//  // Сколько строк поместится в половину оставшегося экрана от центра
-//  HalfRowsCount := (AvailableHeight div RowHeight) div 2;
-//
-//  // Находим точную экранную координату Y для центральной (жирной) строки с учетом шапки
-//  CenterY := HeaderHeight + (AvailableHeight div 2) - (RowHeight div 2);
-//
-//  pp2mm := Screen.PixelsPerInch / 2.54 * 2;
-//  var SignY := if Graph.YMirror then -1 else 1;
-//
-//  // Базовые настройки шрифта и цветов
-//  FBitmap.Font.Style := [];
-//  var DefaultTextColor := TColor32(StyleServices.GetStyleFontColor(sfWindowTextNormal)) or $FF000000;
-//
-//  // --- ШАГ 1: ВЫВОД ЗАГОЛОВКА ПЕРВОЙ КОЛОНКИ ---
-//  FBitmap.Font.Style := [fsBold];
-//  FBitmap.RenderText(0, 0, 'FromY', DefaultTextColor, True);
-//  FBitmap.Font.Style := [];
-//
-//  // Смещение для последующих колонок параметров
-//  CurrentX := FixedColWidth;
-//
-//  // Флаг, чтобы рассчитать и вывести колонку FromY только ОДИН раз
-//  var FromYRendered := False;
-//
-//  // --- ШАГ 2: ЦИКЛ ПО КОЛОНКАМ ПАРАМЕТРОВ ---
-//  for p in Column.Params do
-//  begin
-//    if (FCurY >= 0) and (p is TLineParam) and p.Visible and p.Selected and Supports(p, ILineDataLink, pss) and Assigned(pss.DrowMemoryBuffer) then
-//    begin
-//      var Buffer := TLineParamBuffer(pss.DrowMemoryBuffer);
-//      var PointsCount := Length(Buffer.points);
-//      if PointsCount = 0 then Continue;
-//
-//      var deltaOld := Single.MaxValue;
-//      var Bestidx := 0;
-//
-//      // Поиск индекса ближайшей центральной точки (Bestidx) по FCurY
-//      for var i := 0 to PointsCount - 1 do
-//      begin
-//        var pn := Buffer.points[i];
-//        var delta := abs(FCurY - pn.Y);
-//        if delta < deltaOld then
-//        begin
-//          deltaOld := delta;
-//          Bestidx := i;
-//        end;
-//      end;
-//
-//      var lp := TLineParam(p);
-//      var TextColor := TColor32(p.Color) or $FF000000;
-//
-//// --- ОБРЕЗКА ДЛИННОГО ЗАГОЛОВКА С НАЧАЛА С ТРОЕТОЧИЕМ ---
-//      var OriginalTitle := p.Title;
-//      var TrimmedTitle := OriginalTitle;
-//      FBitmap.Font.Style := [fsBold]; // Включаем Bold перед замером
-//
-//      // Максимальная ширина текста внутри колонки с учетом отступов
-//      var MaxTextWidth := FixedColWidth - (TextPadding * 2);
-//
-//      // Если исходный заголовок изначально не помещается в колонку
-//      if FBitmap.TextWidth(OriginalTitle) > MaxTextWidth then
-//      begin
-//        // Отсекаем по одному символу слева, проверяя длину строки ВМЕСТЕ с троеточием
-//        while (TrimmedTitle <> '') and (FBitmap.TextWidth('...' + TrimmedTitle) > MaxTextWidth) do
-//        begin
-//          Delete(TrimmedTitle, 1, 1);
-//        end;
-//
-//        // Если что-то осталось, собираем финальную строку с троеточием
-//        if TrimmedTitle <> '' then
-//          TrimmedTitle := '...' + TrimmedTitle
-//        else
-//          TrimmedTitle := '...'; // На случай экстремально узкой колонки
-//      end;
-//      // Выводим (возможно, обзанный) заголовок параметра (Строка 1, Y = 0)
-//      FBitmap.RenderText(CurrentX, 0, TrimmedTitle, TextColor, True);
-//      FBitmap.Font.Style := [];
-//
-//      // Вывод строк данных от -HalfRowsCount до +HalfRowsCount
-//      for var OffsetY := -HalfRowsCount to HalfRowsCount do
-//      begin
-//        var CurrentIdx := Bestidx + OffsetY;
-//
-//        if (CurrentIdx >= 0) and (CurrentIdx < PointsCount) then
-//        begin
-//          var CurrentPoint := Buffer.points[CurrentIdx];
-//          var ScreenY := CenterY + (OffsetY * RowHeight);
-//
-//          if ScreenY < HeaderHeight then Continue; // Не затираем заголовок
-//
-//          // А) Вывод значений FromY для этой строки
-//          if not FromYRendered then
-//          begin
-//            YFrom := Graph.YTopScreen + SignY * CurrentPoint.Y / (pp2mm * Graph.YScale);
-//            ValueStr := FloatToStr(Round(YFrom));
-//
-//            if OffsetY = 0 then
-//            begin
-//              FBitmap.Font.Style := [fsBold];
-//              FBitmap.RenderText(0, ScreenY, ValueStr, DefaultTextColor, True);
-//              FBitmap.Font.Style := [];
-//            end
-//            else
-//            begin
-//              FBitmap.RenderText(0, ScreenY, ValueStr, DefaultTextColor, True);
-//            end;
-//          end;
-//
-//          // Б) Вывод значений X для текущего параметра
-//          ValueStr := Format('%.'+lp.Presizion.ToString+'f', [CurrentPoint.X / (lp.ScaleX * pp2mm) + lp.DeltaX]);
-//
-//          if OffsetY = 0 then
-//          begin
-//            FBitmap.Font.Style := [fsBold];
-//            FBitmap.RenderText(CurrentX, ScreenY, ValueStr, TextColor, True);
-//            FBitmap.Font.Style := [];
-//          end
-//          else
-//          begin
-//            FBitmap.RenderText(CurrentX, ScreenY, ValueStr, TextColor, True);
-//          end;
-//        end;
-//      end;
-//
-//      // После обработки первого параметра колонка FromY полностью заполнена для всех строк
-//      FromYRendered := True;
-//
-//      // Сдвиг к следующей фиксированной позиции по горизонтали
-//      Inc(CurrentX, FixedColWidth);
-//    end;
-//  end;
-//end;
-//procedure TGR32GraphicInfo.Render;
-//var
-//  p: TGraphPar;
-//  YFrom, pp2mm: Double;
-//  pss: ILineDataLink;
-//
-//  // Переменные для автоматического расчета строк таблицы
-//  CurrentX: Integer;
-//  ValueStr: string;
-//  HalfRowsCount: Integer;
-//  CenterY: Integer;
-//
-//  const ACL_AXIS = $F0A8A8A8; // Константа цвета сетки
-//  const HeaderHeight = 20;    // Высота, зарезервированная под заголовки
-//  const RowHeight = 16;       // Высота одной строки текста
-//  const FixedColWidth = 130;  // Фиксированная ширина колонки
-//  const TextPadding = 4;      // Отступ внутри ячейки
-//begin
-//  // 1. Очистка фона
-//  FBitmap.FillRect(0, 0, FBitmap.Width, FBitmap.Height, Color32(StyleServices.GetStyleColor(scTreeView)));
-//
-//  // Вычисляем доступную высоту для данных (за вычетом шапки)
-//  var AvailableHeight := FBitmap.Height - HeaderHeight;
-//  if AvailableHeight <= RowHeight then Exit;
-//
-//  // Сколько строк поместится в половину оставшегося экрана от центра
-//  HalfRowsCount := (AvailableHeight div RowHeight) div 2;
-//
-//  // Находим точную экранную координату Y для центральной (жирной) строки с учетом шапки
-//  CenterY := HeaderHeight + (AvailableHeight div 2) - (RowHeight div 2);
-//
-//  pp2mm := Screen.PixelsPerInch / 2.54 * 2;
-//  var SignY := if Graph.YMirror then -1 else 1;
-//
-//  // Базовые настройки шрифта и цветов
-//  FBitmap.Font.Style := [];
-//  var DefaultTextColor := TColor32(StyleServices.GetStyleFontColor(sfWindowTextNormal)) or $FF000000;
-//
-//  // --- ШАГ 1: ВЫВОД ЗАГОЛОВКА ПЕРВОЙ КОЛОНКИ ---
-//  FBitmap.Font.Style := [fsBold];
-//  FBitmap.RenderText(TextPadding, 0, 'FromY', DefaultTextColor, True);
-//  FBitmap.Font.Style := [];
-//
-//  // Смещение для последующих колонок параметров
-//  CurrentX := FixedColWidth;
-//
-//  // Флаг, чтобы рассчитать и вывести колонку FromY только ОДИН раз
-//  var FromYRendered := False;
-//
-//  // --- ШАГ 2: ЦИКЛ ПО КОЛОНКАМ ПАРАМЕТРОВ ---
-//  for p in Column.Params do
-//  begin
-//    if (FCurY >= 0) and (p is TXScalableParam) and Supports(p, ILineDataLink, pss) and Assigned(pss.DrowMemoryBuffer) then
-//    begin
-//      var Buffer := TLineParamBuffer(pss.DrowMemoryBuffer);
-//      var PointsCount := Length(Buffer.points);
-//      if PointsCount = 0 then Continue;
-//
-//      var deltaOld := Single.MaxValue;
-//      var Bestidx := 0;
-//
-//      // Поиск индекса ближайшей центральной точки (Bestidx) по FCurY
-//      for var i := 0 to PointsCount - 1 do
-//      begin
-//        var pn := Buffer.points[i];
-//        var delta := abs(FCurY - pn.Y);
-//        if delta < deltaOld then
-//        begin
-//          deltaOld := delta;
-//          Bestidx := i;
-//        end;
-//      end;
-//
-//      var lp := TXScalableParam(p);
-//      var TextColor := TColor32(p.Color) or $FF000000;
-//
-//      // Рисуем ВЕРТИКАЛЬНУЮ линию сетки слева от текущей колонки параметров через VertLineTS
-//      FBitmap.VertLineTS(CurrentX, 0, FBitmap.Height, ACL_AXIS);
-//
-//      // --- ОБРЕЗКА ДЛИННОГО ЗАГОЛОВКА С НАЧАЛА С ТРОЕТОЧИЕМ ---
-//      var OriginalTitle := p.Title;
-//      var TrimmedTitle := OriginalTitle;
-//      FBitmap.Font.Style := [fsBold]; // Включаем Bold перед замером
-//
-//      var MaxTextWidth := FixedColWidth - (TextPadding * 2);
-//
-//      if FBitmap.TextWidth(OriginalTitle) > MaxTextWidth then
-//      begin
-//        while (TrimmedTitle <> '') and (FBitmap.TextWidth('...' + TrimmedTitle) > MaxTextWidth) do
-//        begin
-//          Delete(TrimmedTitle, 1, 1);
-//        end;
-//        if TrimmedTitle <> '' then
-//          TrimmedTitle := '...' + TrimmedTitle
-//        else
-//          TrimmedTitle := '...';
-//      end;
-//
-//      // Выводим заголовок параметра (смещаем на TextPadding, чтобы не прилипал к линии)
-//      FBitmap.RenderText(CurrentX + TextPadding, 0, TrimmedTitle, TextColor, True);
-//      FBitmap.Font.Style := [];
-//
-//      // Вывод строк данных от -HalfRowsCount до +HalfRowsCount
-//      for var OffsetY := -HalfRowsCount to HalfRowsCount do
-//      begin
-//        var CurrentIdx := Bestidx + OffsetY;
-//
-//        if (CurrentIdx >= 0) and (CurrentIdx < PointsCount) then
-//        begin
-//          var CurrentPoint := Buffer.points[CurrentIdx];
-//          var ScreenY := CenterY + (OffsetY * RowHeight);
-//
-//          if ScreenY < HeaderHeight then Continue; // Не затираем заголовок
-//
-//          // А) Вывод значений FromY для этой строки
-//          if not FromYRendered then
-//          begin
-//            YFrom := Graph.YTopScreen + SignY * CurrentPoint.Y / (pp2mm * Graph.YScale);
-//            ValueStr := FloatToStr(Round(YFrom));
-//
-//            if OffsetY = 0 then
-//            begin
-//              FBitmap.Font.Style := [fsBold];
-//              FBitmap.RenderText(TextPadding, ScreenY, ValueStr, DefaultTextColor, True);
-//              FBitmap.Font.Style := [];
-//            end
-//            else
-//            begin
-//              FBitmap.RenderText(TextPadding, ScreenY, ValueStr, DefaultTextColor, True);
-//            end;
-//          end;
-//
-//          // Б) Вывод значений X для текущего параметра
-//          ValueStr := Format('%.'+lp.Presizion.ToString+'f', [CurrentPoint.X / (lp.ScaleX * pp2mm) + lp.DeltaX]);
-//
-//          if OffsetY = 0 then
-//          begin
-//            FBitmap.Font.Style := [fsBold];
-//            FBitmap.RenderText(CurrentX + TextPadding, ScreenY, ValueStr, TextColor, True);
-//            FBitmap.Font.Style := [];
-//          end
-//          else
-//          begin
-//            FBitmap.RenderText(CurrentX + TextPadding, ScreenY, ValueStr, TextColor, True);
-//          end;
-//        end;
-//      end;
-//
-//      FromYRendered := True;
-//      Inc(CurrentX, FixedColWidth);
-//    end;
-//  end;
-
-//  // --- ШАГ 3: ГОРИЗОНТАЛЬНЫЕ ЛИНИИ СЕТКИ ЧЕРЕЗ HorzLineTS ---
-//  // 1. Линия под заголовками (отделяет шапку таблицы)
-//  FBitmap.HorzLineTS(0, HeaderHeight, FBitmap.Width, ACL_AXIS);
-//
-//  // 2. Линии, выделяющие центральную строку "Best" сверху и снизу
-//  FBitmap.HorzLineTS(0, CenterY, FBitmap.Width, ACL_AXIS);
-//  FBitmap.HorzLineTS(0, CenterY + RowHeight, FBitmap.Width, ACL_AXIS);
-//end;
 
 function FindMaxIndex(const Arr: TArray<ShortInt>): Integer;
 var
@@ -459,6 +142,7 @@ const
   ACL_AXIS = $F0A8A8A8; // Константа цвета сетки
   HeaderHeight = 20;    // Высота, зарезервированная под заголовки
   RowHeight = 16;       // Высота одной строки текста
+  FromYColWidth = 70;
   FixedColWidth = 130;  // Фиксированная ширина колонки
   TextPadding = 4;      // Отступ внутри ячейки
 var
@@ -495,7 +179,7 @@ var
     FBitmap.Font.Style := [];
   end;
 
-  // --- 2. ВНУТРЕННЯЯ ПОДФУНКЦИЯ ОТРЕСОВКИ СТРОКИ (Для FromY и значений) ---
+  // --- 2. ВНУТРЕННЯЯ ПОДФУНКЦИЯ ОТРИСОВКИ СТРОКИ (Для FromY и значений) ---
   procedure DrawRowText(X: Integer; OffsetY: Integer; const FromYStr, ValueStr: string; TextColor: TColor32);
   var
     ScreenY: Integer;
@@ -697,6 +381,48 @@ var
     FromYRendered := True; // Фиксируем, если TWaveParam вдруг отрисовался первым
   end;
 
+  procedure RenderImagParam(wp: TWaveParam; TextColor: TColor32);
+  var
+    DataLink: IDataLink;
+    Reader: TWaveVirtualDataReader;
+    FoundY, RequestedY, Mean, Variance: Double;
+    RecordIndex, SavedRecNo: Integer;
+    ValueStr: string;
+  begin
+    if not Assigned(wp.Link) or not Supports(wp.Link, IDataLink, DataLink) then Exit;
+    var DS := wp.Link.DataSet;
+    if not Assigned(DS) or (Graph.YScale = 0) then Exit;
+    DS.Open;
+    if DS.IsEmpty then Exit;
+    SavedRecNo := DS.RecNo;
+    DS.DisableControls;
+    Reader := TWaveVirtualDataReader.Create;
+    try
+      for var OffsetY := -HalfRowsCount to HalfRowsCount do
+      begin
+        RequestedY := Graph.YTopScreen + SignY * (FCurY + OffsetY) /
+          (pp2mm * Graph.YScale) - wp.DeltaY;
+        RecordIndex := DataLink.IndexOfY(RequestedY, fndNear, FoundY);
+        if RecordIndex < 0 then Continue;
+        ValueStr := '---';
+        if Reader.GetRecordStatistics(DS, wp.Link.FieldX.FullName,
+          RecordIndex, Mean, Variance) then
+        begin
+          if Mean <> 0 then
+            ValueStr := Format('%.1f %.1f%%', [Mean, Sqrt(Variance) / Abs(Mean) * 100])
+          else
+            ValueStr := Format('%.1f ---', [Mean]);
+        end;
+        DrawRowText(CurrentX, OffsetY, FloatToStr(Round(FoundY + wp.DeltaY)),
+          ValueStr, TextColor);
+      end;
+      FromYRendered := True;
+    finally
+      Reader.Free;
+      if SavedRecNo > 0 then DS.RecNo := SavedRecNo;
+      DS.EnableControls;
+    end;
+  end;
 // --- ОСНОВНОЙ КОД МЕТОДА RENDER ---
 begin
   if not (not Graph.Frosted and Graph.HandleAllocated and Column.Visible and Row.Visible) then Exit;
@@ -719,7 +445,7 @@ begin
   FBitmap.RenderText(TextPadding, 0, 'FromY', DefaultTextColor, True);
   FBitmap.Font.Style := [];
 
-  CurrentX := FixedColWidth;
+  CurrentX := FromYColWidth;
   FromYRendered := False;
 
   if FCurY >= 0 then
@@ -733,9 +459,11 @@ begin
         // Раздельный полиморфный вызов процедур отрисовки
         if baseParam is TLineParam then
           RenderLineParam(TLineParam(baseParam), ParamColor)
-        else if baseParam is TWaveParam then
-          RenderWaveParam(TWaveParam(baseParam), ParamColor);
-
+        else if (baseParam is TWaveParam) then
+         if TWaveParam(baseParam).IsFKD then
+           RenderWaveParam(TWaveParam(baseParam), ParamColor)
+         else
+           RenderImagParam(TWaveParam(baseParam), ParamColor);
         Inc(CurrentX, FixedColWidth);
       end;
     end;

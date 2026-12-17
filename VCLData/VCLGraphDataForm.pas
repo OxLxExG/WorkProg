@@ -78,29 +78,33 @@ end;
 
 procedure TGraphDataForm.ClientBeforeRemove(Service: ServiceType; ClientName: string);
 var
-  c: TGraphColmn;
-  p: TGraphPar;
-  i: Integer;
-  br: INotifyClientBeforeRemove;
+  C: TGraphColmn;
+  P: TGraphPar;
+  Data: TXMLDataSet;
+  Matches: Boolean;
+  LinkBuffer: IDataLinkBuffer;
 begin
-  Graph.Frost;
-  try
-  for c in Graph.Columns do
-   for i := c.Params.Count-1 downto 0 do if (c.Params[i].Link.DataSet is TXMLDataSet) then
-    begin
-     p := c.Params[i];
-     if  (SameText(ClientName, TXMLDataSet(p.Link.DataSet).BinFileName)
-         or SameText(ClientName, TXMLDataSet(p.Link.DataSet).CLCFileName)) then
+  Matches := False;
+  for C in Graph.Columns do
+    for P in C.Params do
+      if Assigned(P.Link) and (P.Link.DataSet is TXMLDataSet) then
       begin
-       var lb: IDataLinkBuffer;
-       if Supports(p.Link, IDataLinkBuffer, lb) then
-       (GContainer as IProjectDataFile).TmpFileNeedDelete(lb.BufferFileName);
-       p.Free;
+        Data := TXMLDataSet(P.Link.DataSet);
+        if SameText(ClientName, Data.BinFileName) or
+          SameText(ClientName, Data.CLCFileName) then Matches := True;
       end;
-     end;
-  finally
-   Graph.DeFrost;
-  end;
+  if not Matches then Exit;
+  Graph.Frost;
+  TBindHelper.RemoveExpressions(Self);
+  FActiveDataSetBinds := nil;
+  for C in Graph.Columns do
+    for P in C.Params do
+      if Supports(P.Link, IDataLinkBuffer, LinkBuffer) then
+        (GContainer as IProjectDataFile).TmpFileNeedDelete(LinkBuffer.BufferFileName);
+  LinkBuffer := nil;
+  // Drop all reader/file references before the manager removes files.
+  Graph.Columns.Clear;
+  Close_ItemClick(Self);
 end;
 
 class procedure TGraphDataForm.DoCreateForm(Sender: IAction);

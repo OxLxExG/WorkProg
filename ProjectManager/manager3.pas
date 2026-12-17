@@ -148,7 +148,7 @@ uses debug_except, RootIntf, DeviceIntf, ExtendIntf, tools, Container, System.Da
 
 implementation
 
-uses FileCachImpl, ExportMetaData;//, PrjTool;
+uses FileCachImpl, ExportMetaData, Metrology.GkiImport;//, PrjTool;
 
 const
   IFORMS_INI_DIR = 'IFormObjs';
@@ -291,7 +291,7 @@ procedure TManager.DeleteFiles(const dir: string);
     try
      repeat
       if not ((SR.Name = '.') or (SR.Name = '..')) then
-       if SR.Attr = faDirectory then
+       if (SR.Attr and faDirectory) <> 0 then
         FindFiles(DirPath + SR.Name + '\')
        else
         GFileDataFactory.Destroy(DirPath + SR.Name);
@@ -316,7 +316,9 @@ procedure TManager.CheckMetrol(MetrolName: IXMLInfo; const MetrolFile: string; c
  var
   d: IXMLDocument;
   mtrroot,n: IXMLNode;
-  DevMtr, DevPrg: IXMLNode;
+  DevMtr, DevPrg, Structure: IXMLNode;
+  MissingPaths: string;
+
 begin
   d := NewXDocument();
   if not TFile.Exists(MetrolFile) then raise EManagerexception.CreateFmt(RS_NoFile, [MetrolFile]);
@@ -329,17 +331,45 @@ begin
     Metr := mtrroot.ChildNodes.FindNode(MetrolName.NodeName);
     if Assigned(Metr) then
      begin
-      if not HasXTree(MetrolName, Metr, nil, True, function(EtalonRoot, EtalonAttr, TestRoot, TestAttr: IXMLNode): boolean
+      Structure := MetrolName;
+      if IsGkiMetrology(MetrolName) then
+       begin
+        if not IsGkiMetrology(Metr) then
+          raise EManagerexception.CreateFmt(RS_BadStructFile +
+            ' (METR: expected INKLGK5, file: %s)',
+            [MetrolName.NodeName, MetrolFile]);
+        Structure := GkiStructure(Metr);
+       end;
+      MissingPaths := '';
+      HasXTree(Structure, Metr, nil, True, function(EtalonRoot, EtalonAttr, TestRoot, TestAttr: IXMLNode): boolean
        var
-        s: string;
+        s, Path, MissingKind: string;
+        PathNode: IXMLNode;
       begin
-        Result := False;
+        // Keep traversing after a mismatch to collect every missing path.
+        Result := True;
         for s in NotInTreeAttr do
+          if EtalonAttr.NodeName = s then Exit;
+        Path := '/';
+        PathNode := TestRoot;
+        while Assigned(PathNode) and (PathNode.NodeType <> ntDocument) do
          begin
-          Result := EtalonAttr.NodeName = s;
-          if Result then break;
+          Path := '/' + PathNode.NodeName + Path;
+          PathNode := PathNode.ParentNode;
          end;
-      end) then raise EManagerexception.CreateFmt(RS_BadStructFile,[MetrolName.NodeName]);
+        if EtalonAttr.NodeType = ntAttribute then
+         begin
+          Path := Path + '@';
+          MissingKind := 'Отсутствует атрибут: ';
+         end
+        else
+          MissingKind := 'Отсутствует узел: ';
+        MissingPaths := MissingPaths + sLineBreak + MissingKind + Path + EtalonAttr.NodeName;
+      end);
+      if MissingPaths <> '' then
+        raise EManagerexception.CreateFmt(RS_BadStructFile + sLineBreak +
+          'Файл: %s' + sLineBreak + 'Несоответствия структуры:%s',
+          [MetrolName.NodeName, MetrolFile, MissingPaths]);
       DevMtr := Metr.ParentNode.ParentNode;
       DevPrg := MetrolName.ParentNode.ParentNode;
     // проверка без исключения
@@ -363,6 +393,9 @@ procedure TManager.IMetrologyCheck(MetrolName: IXMLInfo; const MetrolFile: strin
 begin
   CheckMetrol(MetrolName, MetrolFile, NotInTreeAttr, Metr);
   BadFlag := false;
+  if IsGkiMetrology(MetrolName) then
+    BadFlag := not SameGkiCoefficients(MetrolName, Metr)
+  else
   HasXTree(MetrolName, metr, procedure(EtalonRoot, EtalonAttr, TestRoot, TestAttr: IXMLNode)
   begin
     if EtalonAttr.NodeValue <> TestAttr.NodeValue then BadFlag := True;
@@ -376,6 +409,9 @@ end;
 procedure TManager.IMetrologySetup(MetrolName: IXMLInfo; const MetrolFile: string; const NotInTreeAttr: TArray<string>; out Metr: IXMLInfo);
 begin
   CheckMetrol(MetrolName, MetrolFile, NotInTreeAttr, Metr);
+  if IsGkiMetrology(MetrolName) then
+    ImportGkiCoefficients(MetrolName, Metr)
+  else
   HasXTree(MetrolName, metr, procedure(EtalonRoot, EtalonAttr, TestRoot, TestAttr: IXMLNode)
   begin
     EtalonAttr.NodeValue := TestAttr.NodeValue;

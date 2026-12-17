@@ -7,7 +7,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections, System.Generics.Defaults,
   System.Math, System.SyncObjs, System.TypInfo,
-  Data.DB, DataSetIntf, IDataSets, FileDataSet, FileCachImpl, ExtendIntf,
+  Data.DB, DataSetIntf, IDataSets, FileDataSet, XMLDataSet, FileCachImpl, ExtendIntf,
   Parser, Container, debug_except, tools, CustomPlot.DataLink;
 
 // Thread-local helpers used by virtual readers to know which Y/X fields to extract.
@@ -63,6 +63,8 @@ type
     YFieldNo: Integer;  // TField.FieldNo in the dataset (1 = ID/record number)
     XFieldNo: Integer;  // TField.FieldNo in the dataset (1 = ID/record number)
     RecordLength: Integer;
+    YCalculated: Boolean;
+    XCalculated: Boolean;
   end;
 
   {$ENDREGION}
@@ -78,10 +80,13 @@ type
     FCacheLock: TCriticalSection;
     FRecordCount: Integer;
     FFieldLayout: TFileFieldLayout;
+    FLayoutYName, FLayoutXName: string;
     FCurrentDataSet: TDataSet;
     FLastWindow: TVirtualDataWindow;
     function GetRecordCount(const DataSet: TDataSet): Integer;
     function BuildLayout(const DataSet: TDataSet): Boolean;
+    function ReadCalculatedRecord(const DataSet: TFileDataSet; RecNo: Integer;
+      DeviceData: PByte; out Buffer: TBytes): Boolean;
   public
     procedure Invalidate; virtual;
   protected
@@ -138,12 +143,16 @@ type
   private
     FDelta: Single;
     FScale: Single;
-    FEnumFunc: TAsTypeFunction<Integer>;
+    FEnumFunc: TAsTypeFunction<Single>;
   protected
     function ReadRecordDirect(const DataSet: TDataSet; RecNo: Integer; out Rec: TWaveRecord): Boolean;
     function ReadRecordViaDataSet(const DataSet: TDataSet; RecNo: Integer; out Rec: TWaveRecord): Boolean;
   public
     function ReadRecord(const DataSet: TDataSet; RecNo: Integer; out Rec: TWaveRecord): Boolean;
+    function GetValueRange(DataSet: TDataSet; const FieldName: string;
+      FirstRecord, LastRecord: Integer; out MinValue, MaxValue: Double): Boolean;
+    function GetRecordStatistics(DataSet: TDataSet; const FieldName: string;
+      RecordIndex: Integer; out Mean, Variance: Double): Boolean;
     procedure SetWaveTransform(Delta, Scale: Single); virtual;
     property Delta: Single read FDelta;
     property Scale: Single read FScale;
@@ -254,9 +263,11 @@ end;
 
 procedure TVirtualDataReaderBase.Invalidate;
 begin
-//  FRecordCount := -1;
-//  FCurrentDataSet := nil;
-//  FillChar(FFieldLayout, SizeOf(FFieldLayout), 0);
+  FRecordCount := -1;
+  FCurrentDataSet := nil;
+  FLayoutYName := '';
+  FLayoutXName := '';
+  FillChar(FFieldLayout, SizeOf(FFieldLayout), 0);
 end;
 
 function TVirtualDataReaderBase.GetRecordCount(const DataSet: TDataSet): Integer;
@@ -293,6 +304,10 @@ begin
   FXDef := FDS.FindFieldDef(XField.FullName);
   if not Assigned(FYDef) or not Assigned(FXDef) then Exit;
 
+  FLayoutYName := YName;
+  FLayoutXName := XName;
+  FFieldLayout.YCalculated := FYDef.CalcField;
+  FFieldLayout.XCalculated := FXDef.CalcField;
   FFieldLayout.RecordLength := FDS.RecordLength;
   FFieldLayout.YOffset := FYDef.DataOffset;
   FFieldLayout.XOffset := FXDef.DataOffset;
@@ -418,6 +433,45 @@ end;
 
 {$REGION 'TBinaryLineVirtualDataReader'}
 
+// Called with FileData locked: keep the device record valid and serialize
+// script execution for readers sharing the same source. Never move its cursor.
+function TVirtualDataReaderBase.ReadCalculatedRecord(const DataSet: TFileDataSet;
+  RecNo: Integer; DeviceData: PByte; out Buffer: TBytes): Boolean;
+var
+  XMLData: TXMLDataSet;
+  SavedData: IFileData;
+  P: Pointer;
+  Size: Integer;
+  Offset: Int64;
+begin
+  Result := False;
+  if not (DataSet is TXMLDataSet) then Exit;
+  XMLData := TXMLDataSet(DataSet);
+  Size := XMLData.CalcDataLen;
+  if Size <= 0 then Exit;
+  SetLength(Buffer, Size);
+
+  // A CLC file can cover only a prefix of the DEV records.
+  if FileExists(XMLData.CLCFileName) then
+  begin
+    SavedData := XMLData.ClcData;
+    SavedData.Lock;
+    try
+      Offset := Int64(RecNo) * Size;
+      if (Offset + Size <= SavedData.Size) and
+        (SavedData.Read(Size, P, Offset) = Size) then
+      begin
+        Move(P^, Buffer[0], Size);
+        Exit(True);
+      end;
+    finally
+      SavedData.UnLock;
+    end;
+  end;
+
+  Result := XMLData.GetCalculatedFrame(RecNo, DeviceData, Buffer);
+end;
+
 function TLineVirtualDataReader.ReadRecord(const DataSet: TDataSet; RecNo: Integer; out Rec: TLineRecord): Boolean;
 begin
   Result := False;
@@ -433,13 +487,15 @@ end;
 function TLineVirtualDataReader.ReadRecordDirect(const DataSet: TDataSet; RecNo: Integer; out Rec: TLineRecord): Boolean;
 var
   FDS: TFileDataSet;
-  P: PByte;
+  P, YData, XData: PByte;
+  CalculatedData: TBytes;
   ReadBytes: Integer;
   Offset: Int64;
   HasLayout: Boolean;
   function LayoutReady: Boolean;
   begin
-    if FFieldLayout.RecordLength = 0 then
+    if (FFieldLayout.RecordLength = 0) or
+      (FLayoutYName <> FYParamName) or (FLayoutXName <> FXParamName) then
       HasLayout := BuildLayout(DataSet)
     else
       HasLayout := True;
@@ -450,6 +506,7 @@ begin
   Result := False;
   if not (DataSet is TFileDataSet) then Exit;
   if not LayoutReady then Exit;
+  if (RecNo < 0) or (RecNo >= DataSet.RecordCount) then Exit;
 
   FDS := TFileDataSet(DataSet);
   Offset := Int64(RecNo) * Int64(FFieldLayout.RecordLength);
@@ -457,16 +514,35 @@ begin
   try
     ReadBytes := FDS.FileData.Read(FFieldLayout.RecordLength, Pointer(P), Offset);
     if ReadBytes < FFieldLayout.RecordLength then Exit;
+    YData := P;
+    XData := P;
+    if FFieldLayout.YCalculated or FFieldLayout.XCalculated then
+    begin
+      if not ReadCalculatedRecord(FDS, RecNo, P, CalculatedData) then Exit;
+      if FFieldLayout.YCalculated then
+      begin
+        if (FFieldLayout.YOffset < 0) or
+          (Int64(FFieldLayout.YOffset) + FFieldLayout.YSize > Length(CalculatedData)) then Exit;
+        YData := @CalculatedData[0];
+      end;
+      if FFieldLayout.XCalculated then
+      begin
+        if (FFieldLayout.XOffset < 0) or
+          (Int64(FFieldLayout.XOffset) + Int64(FFieldLayout.XSize) * FFieldLayout.XCount >
+            Length(CalculatedData)) then Exit;
+        XData := @CalculatedData[0];
+      end;
+    end;
 
     if FFieldLayout.YFieldNo = 1 then
       Rec.Y := RecNo + 1
     else
-      Rec.Y := ReadBufferAsSingle(P + FFieldLayout.YOffset, FFieldLayout.YVarType);
+      Rec.Y := ReadBufferAsSingle(YData + FFieldLayout.YOffset, FFieldLayout.YVarType);
 
     if FFieldLayout.XFieldNo = 1 then
       Rec.X := RecNo + 1
     else
-      Rec.X := ReadBufferAsSingle(P + FFieldLayout.XOffset, FFieldLayout.XVarType);
+      Rec.X := ReadBufferAsSingle(XData + FFieldLayout.XOffset, FFieldLayout.XVarType);
 
     Result := True;
   finally
@@ -589,6 +665,132 @@ begin
 end;
 
 
+function TWaveVirtualDataReader.GetValueRange(DataSet: TDataSet;
+  const FieldName: string; FirstRecord, LastRecord: Integer;
+  out MinValue, MaxValue: Double): Boolean;
+var
+  DS: TFileDataSet;
+  Def: TFileFieldDef;
+  Source: IFileData;
+  Raw, Values: PByte;
+  Calculated: TBytes;
+  ElementSize, ElementType, Count, RecordIndex, I, DataLength: Integer;
+  V: Double;
+begin
+  Result := False;
+  MinValue := 0;
+  MaxValue := 0;
+  if not (DataSet is TFileDataSet) then Exit;
+  DS := TFileDataSet(DataSet);
+  DS.Open;
+  Def := DS.FindFieldDef(FieldName);
+  if not Assigned(Def) or (Def.ArraySize <= 0) then Exit;
+  ElementType := Def.ArrayType;
+  ElementSize := TPars.VarTypeToLength(ElementType);
+  Count := Def.ArraySize;
+  if (ElementSize <= 0) or (Def.DataOffset < 0) then Exit;
+  FirstRecord := Max(0, FirstRecord);
+  LastRecord := Min(DS.RecordCount - 1, LastRecord);
+  Source := DS.FileData;
+  for RecordIndex := FirstRecord to LastRecord do
+  begin
+    Source.Lock;
+    try
+      if Source.Read(DS.RecordLength, Pointer(Raw),
+        Int64(RecordIndex) * DS.RecordLength) <> DS.RecordLength then Continue;
+      Values := Raw;
+      DataLength := DS.RecordLength;
+      if Def.CalcField then
+      begin
+        if not ReadCalculatedRecord(DS, RecordIndex, Raw, Calculated) then Continue;
+        Values := @Calculated[0];
+        DataLength := Length(Calculated);
+      end;
+      if Int64(Def.DataOffset) + Int64(Count) * ElementSize > DataLength then Continue;
+      Inc(Values, Def.DataOffset);
+      for I := 0 to Count - 1 do
+      begin
+        if ElementType = varDouble then V := PDouble(Values)^
+        else V := ReadBufferAsSingle(Values, ElementType);
+        Inc(Values, ElementSize);
+        if IsNan(V) or IsInfinite(V) then Continue;
+        if not Result then
+        begin
+          MinValue := V;
+          MaxValue := V;
+          Result := True;
+        end
+        else
+        begin
+          MinValue := Min(MinValue, V);
+          MaxValue := Max(MaxValue, V);
+        end;
+      end;
+    finally
+      Source.UnLock;
+    end;
+  end;
+end;
+
+function TWaveVirtualDataReader.GetRecordStatistics(DataSet: TDataSet;
+  const FieldName: string; RecordIndex: Integer;
+  out Mean, Variance: Double): Boolean;
+var
+  DS: TFileDataSet;
+  Def: TFileFieldDef;
+  Source: IFileData;
+  Raw, Values: PByte;
+  Calculated: TBytes;
+  ElementSize, ElementType, Count, I, DataLength, ValidCount: Integer;
+  V, Delta: Double;
+begin
+  Result := False;
+  Mean := 0;
+  Variance := 0;
+  ValidCount := 0;
+  if not (DataSet is TFileDataSet) then Exit;
+  DS := TFileDataSet(DataSet);
+  DS.Open;
+  Def := DS.FindFieldDef(FieldName);
+  if not Assigned(Def) or (Def.ArraySize <= 0) then Exit;
+  ElementType := Def.ArrayType;
+  ElementSize := TPars.VarTypeToLength(ElementType);
+  Count := Def.ArraySize;
+  if (ElementSize <= 0) or (Def.DataOffset < 0) then Exit;
+  if (RecordIndex < 0) or (RecordIndex >= DS.RecordCount) then Exit;
+  Source := DS.FileData;
+  Source.Lock;
+  try
+    if Source.Read(DS.RecordLength, Pointer(Raw),
+      Int64(RecordIndex) * DS.RecordLength) <> DS.RecordLength then Exit;
+    Values := Raw;
+    DataLength := DS.RecordLength;
+    if Def.CalcField then
+    begin
+      if not ReadCalculatedRecord(DS, RecordIndex, Raw, Calculated) then Exit;
+      Values := @Calculated[0];
+      DataLength := Length(Calculated);
+    end;
+    if Int64(Def.DataOffset) + Int64(Count) * ElementSize > DataLength then Exit;
+    Inc(Values, Def.DataOffset);
+    for I := 0 to Count - 1 do
+    begin
+      if ElementType = varDouble then V := PDouble(Values)^
+      else V := ReadBufferAsSingle(Values, ElementType);
+      Inc(Values, ElementSize);
+      if (V = 0) or IsNan(V) or IsInfinite(V) then Continue;
+      Inc(ValidCount);
+      Delta := V - Mean;
+      Mean := Mean + Delta / ValidCount;
+      Variance := Variance + Delta * (V - Mean);
+    end;
+  finally
+    Source.UnLock;
+  end;
+  Result := ValidCount > 0;
+  if Result then Variance := Max(0.0, Variance / ValidCount);
+end;
+
 procedure TWaveVirtualDataReader.SetWaveTransform(Delta, Scale: Single);
 begin
   FDelta := Delta;
@@ -598,7 +800,8 @@ begin
 function TWaveVirtualDataReader.ReadRecordDirect(const DataSet: TDataSet; RecNo: Integer; out Rec: TWaveRecord): Boolean;
 var
   FDS: TFileDataSet;
-  P: PByte;
+  P, YData, XData: PByte;
+  CalculatedData: TBytes;
   ReadBytes: Integer;
   Offset: Int64;
   Src: Pointer;
@@ -606,7 +809,8 @@ var
   HasLayout: Boolean;
   function LayoutReady: Boolean;
   begin
-    if FFieldLayout.RecordLength = 0 then
+    if (FFieldLayout.RecordLength = 0) or
+      (FLayoutYName <> FYParamName) or (FLayoutXName <> FXParamName) then
       HasLayout := BuildLayout(DataSet)
     else
       HasLayout := True;
@@ -617,9 +821,10 @@ begin
   Result := False;
   if not (DataSet is TFileDataSet) then Exit;
   if not LayoutReady then Exit;
+  if (RecNo < 0) or (RecNo >= DataSet.RecordCount) then Exit;
 
   if FFieldLayout.XType <> 0 then
-    FEnumFunc := TPars.GetAsTypeFunction(FFieldLayout.XType);
+    FEnumFunc := TPars.GetAsSingleFunction(FFieldLayout.XType);
   if not Assigned(FEnumFunc) then Exit;
 
   FDS := TFileDataSet(DataSet);
@@ -628,13 +833,32 @@ begin
   try
     ReadBytes := FDS.FileData.Read(FFieldLayout.RecordLength, Pointer(P), Offset);
     if ReadBytes < FFieldLayout.RecordLength then Exit;
+    YData := P;
+    XData := P;
+    if FFieldLayout.YCalculated or FFieldLayout.XCalculated then
+    begin
+      if not ReadCalculatedRecord(FDS, RecNo, P, CalculatedData) then Exit;
+      if FFieldLayout.YCalculated then
+      begin
+        if (FFieldLayout.YOffset < 0) or
+          (Int64(FFieldLayout.YOffset) + FFieldLayout.YSize > Length(CalculatedData)) then Exit;
+        YData := @CalculatedData[0];
+      end;
+      if FFieldLayout.XCalculated then
+      begin
+        if (FFieldLayout.XOffset < 0) or
+          (Int64(FFieldLayout.XOffset) + Int64(FFieldLayout.XSize) * FFieldLayout.XCount >
+            Length(CalculatedData)) then Exit;
+        XData := @CalculatedData[0];
+      end;
+    end;
     if FFieldLayout.YFieldNo = 1 then
       Rec.Y := RecNo + 1
     else
-      Rec.Y := ReadBufferAsSingle(P + FFieldLayout.YOffset, FFieldLayout.YVarType);
+      Rec.Y := ReadBufferAsSingle(YData + FFieldLayout.YOffset, FFieldLayout.YVarType);
 
     SetLength(Rec.X, FFieldLayout.XCount);
-    Src := P + FFieldLayout.XOffset;
+    Src := XData + FFieldLayout.XOffset;
     for i := 0 to FFieldLayout.XCount - 1 do
     begin
       Val := Round((FEnumFunc(Src) + FDelta) * FScale);
@@ -657,8 +881,8 @@ var
 //  HasLayout: Boolean;
   XDef: TFileFieldDef;
   P: Pointer;
-  i, Val, XSize: Integer;
-  EnumFunc: TAsTypeFunction<Integer>;
+  i, Val: Integer;
+  EnumFunc: TAsTypeFunction<Single>;
 //  function LayoutReady: Boolean;
 //  begin
 //    if FFieldLayout.RecordLength = 0 then
@@ -686,14 +910,13 @@ begin
   if not FDS.GetFieldData(YField, YData) then Exit;
   Rec.Y := ReadBufferAsSingle(YData, DBFieldTypeToVarType(YField.DataType));
 
-//  XDef := FDS.FindFieldDef(XField.FullName);
-//  if not Assigned(XDef) or (XDef.ArraySize <= 0) then Exit;
+  XDef := TFileDataSet(FDS).FindFieldDef(XField.FullName);
+  if not Assigned(XDef) or (XDef.ArraySize <= 0) then Exit;
 
-  XSize := TPars.VarTypeToLength(XDef.ArrayType);
-  EnumFunc := TPars.GetAsTypeFunction(XDef.ArrayType);
+  EnumFunc := TPars.GetAsSingleFunction(XDef.ArrayType);
   if not Assigned(EnumFunc) then Exit;
 
-  FDS.GetFieldData(XField, Raw);
+  if not FDS.GetFieldData(XField, Raw) or (Length(Raw) < SizeOf(Pointer)) then Exit;
   P := PPointer(@Raw[0])^;
   SetLength(Rec.X, XDef.ArraySize);
   for i := 0 to XDef.ArraySize - 1 do

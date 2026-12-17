@@ -682,6 +682,8 @@ begin
 
   for var a in FAddressArray do ReadInfoAdr(a, procedure (Exc: Integer; Adr: Integer; Data: PByte; n: Integer)
    begin
+    // Capture the document to keep the XML node owner alive during callbacks.
+    CheckInfo := xd.DocumentElement.ChildNodes['DEVICES'];
     if Exc = 0 then
      begin
       if Data^ = varRecord then

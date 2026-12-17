@@ -133,13 +133,21 @@ begin
 end;
 
 procedure TTableDataForm.ClientBeforeRemove(Service: ServiceType; ClientName: string);
+var
+  Data: TXMLDataSet;
 begin
-  if SameText(ClientName, TXMLDataSetDef(DataSetFactory.DataSetDef).BINFileName) then
-   begin
-    TDebug.Log('TTableDataForm.ClientBeforeRemove[%s] %s = %s',[Caption, ClientName, TXMLDataSetDef(DataSetFactory.DataSetDef).BINFileName]);
-    Close_ItemClick(Self);
-   end
-  else TDebug.Log('TTableDataForm.ClientBeforeRemove[%s] %s <> %s',[Caption, ClientName, TXMLDataSetDef(DataSetFactory.DataSetDef).BINFileName]);
+  if not Assigned(FDataSetFactory) or not (ds.DataSet is TXMLDataSet) then Exit;
+  Data := TXMLDataSet(ds.DataSet);
+  if not (SameText(ClientName, Data.BinFileName) or
+    SameText(ClientName, Data.CLCFileName)) then Exit;
+  // Release the dataset now; form destruction may be deferred by interface refs.
+  TBindHelper.RemoveExpressions(Self);
+  ds.DataSet := nil;
+  FreeAndNil(FDataSetFactory);
+  CurrentBlob := nil;
+  Grid.ShowHint := False;
+  Grid.Hint := '';
+  Close_ItemClick(Self);
 end;
 
 constructor TTableDataForm.Create;

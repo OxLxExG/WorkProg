@@ -10,11 +10,16 @@ uses RootImpl, ExtendIntf, DockIForm, debug_except, DeviceIntf, PluginAPI,  RTTI
 type
   TFormEditParam = class(TDialogIForm, IDialog, IDialog<TObject>)
     btExit: TButton;
+    btAutoScale: TButton;
     Insp: TJvInspector;
     Painter: TJvInspectorDotNETPainter;
+    procedure btAutoScaleClick(Sender: TObject);
     procedure btExitClick(Sender: TObject);
   private
     FEditParam: TObject;
+    FAutoScaleParams: TArray<TObject>;
+    FBeforeAutoScale, FAfterAutoScale: TNotifyEvent;
+    procedure SetupAutoScale(const Params: TArray<TObject>);
   public
     { Public declarations }
   protected
@@ -37,9 +42,45 @@ implementation
 
 {$R *.dfm}
 
-uses SetGPClolor, tools;
+uses SetGPClolor, tools, CustomPlot;
 
 { TFormEditParam }
+
+procedure TFormEditParam.SetupAutoScale(const Params: TArray<TObject>);
+begin
+  FAutoScaleParams := Params;
+  btAutoScale.Visible := False;
+  for var P in Params do
+    if P is TWaveParam then btAutoScale.Visible := True;
+  btAutoScale.Hint := 'По значениям массива на видимом участке графика';
+  btAutoScale.ShowHint := True;
+end;
+
+procedure TFormEditParam.btAutoScaleClick(Sender: TObject);
+var
+  Changed: Boolean;
+  OldCursor: TCursor;
+begin
+  btAutoScale.SetFocus;
+  Changed := False;
+  OldCursor := Screen.Cursor;
+  Screen.Cursor := crHourGlass;
+  try
+    if Assigned(FBeforeAutoScale) then FBeforeAutoScale(Self);
+    try
+      for var P in FAutoScaleParams do
+        if P is TWaveParam then
+          if TWaveParam(P).AutoScaleAmplitude then Changed := True;
+    finally
+      if Assigned(FAfterAutoScale) then FAfterAutoScale(Self);
+      Insp.RefreshValues;
+    end;
+  finally
+    Screen.Cursor := OldCursor;
+  end;
+  if not Changed then
+    MessageDlg('Нет подходящих числовых данных на видимом участке графика.', mtInformation, [mbOK], 0);
+end;
 
 procedure TFormEditParam.btExitClick(Sender: TObject);
 begin
@@ -50,6 +91,9 @@ function TFormEditParam.Execute(InputData: TObject): Boolean;
 begin
   Result := True;
   FEditParam := InputData;
+  FBeforeAutoScale := nil;
+  FAfterAutoScale := nil;
+  SetupAutoScale([InputData]);
   Insp.Root.SortKind := iskNone;
   SetDark;
   ShowPropAttribute.Apply(FEditParam, Insp);
@@ -92,6 +136,9 @@ function TFormEditArrayParam.Execute(InputData: TArray<TObject>; Before, Afte: T
 begin
   Result := True;
   FEditParams := InputData;
+  FBeforeAutoScale := Before;
+  FAfterAutoScale := Afte;
+  SetupAutoScale(InputData);
   SetDark;
   Insp.Root.SortKind := iskNone;
   ShowPropAttribute.Apply(FEditParams, Insp, Before, Afte);

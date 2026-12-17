@@ -192,7 +192,7 @@ begin
   if (p is TWaveParam) and Assigned(FBitmap.bits) then
   begin
     for i := 0 to Min(255 div 4, FBitmap.Width - CHECKBOX_SIZE * 3) do
-      FBitmap.VertLineTS(i + CHECKBOX_SIZE * 3, Y + s.cy - 6, Y + s.cy - 4, TWaveParam(p).Gamma[i * 4 - 128]);
+      FBitmap.VertLineTS(i + CHECKBOX_SIZE, Y + s.cy + 10, Y + s.cy + 8, TWaveParam(p).Gamma[i * 4 - 128]);
   end;
   // риски и шкала
   posX := 0;

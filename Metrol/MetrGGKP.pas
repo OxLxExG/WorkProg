@@ -52,6 +52,16 @@ type
     class function MetrolType: string; override;
   end;
 
+  TFormGGKP128S = class(TFormGGKP128)
+  public
+   const
+    NICON = 335;
+    [StaticAction('Новая калибровка ГГКП 128S', 'Метрология', NICON, '0:Метрология.ГГКП:-1')]
+    class procedure DoCreateForm(Sender: IAction); override;
+    class function MetrolAttrName: string; override;
+    class function MetrolType: string; override;
+  end;
+
 //var
 //  FormGGKP: TFormGGKP;
 
@@ -153,7 +163,7 @@ begin
    begin
     PrintSeries(Series1, [2,3,4]);
     PrintSeries(Series2, [5,6,7]);
-    PrintSeries(Series3, [8,9,10]);
+    if Assigned(alg.ChildNodes.FindNode('STEP10')) then PrintSeries(Series3, [8,9,10]);
    end;
 end;
 
@@ -248,12 +258,32 @@ begin
   Result := 'TGGKP128'
 end;
 
+{ TFormGGKP128S }
+
+class procedure TFormGGKP128S.DoCreateForm(Sender: IAction);
+begin
+  inherited;
+end;
+
+class function TFormGGKP128S.MetrolAttrName: string;
+begin
+  Result := 'GGKP128S'
+end;
+
+class function TFormGGKP128S.MetrolType: string;
+begin
+  Result := 'TGGKP128S'
+end;
+
 initialization
   RegisterClass(TFormGGKP);
   TRegister.AddType<TFormGGKP, IForm>.LiveTime(ltSingletonNamed);
   RegisterClass(TFormGGKP128);
   TRegister.AddType<TFormGGKP128, IForm>.LiveTime(ltSingletonNamed);
+  RegisterClass(TFormGGKP128S);
+  TRegister.AddType<TFormGGKP128S, IForm>.LiveTime(ltSingletonNamed);
 finalization
   GContainer.RemoveModel<TFormGGKP>;
   GContainer.RemoveModel<TFormGGKP128>;
+  GContainer.RemoveModel<TFormGGKP128S>;
 end.

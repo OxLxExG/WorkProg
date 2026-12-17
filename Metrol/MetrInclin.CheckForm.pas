@@ -695,14 +695,14 @@ begin
 end;
 
 initialization
-//  RegisterClass(TFormInclinCheck);
-//  TRegister.AddType<TFormInclinCheck, IForm>.LiveTime(ltSingletonNamed);
+  RegisterClass(TFormInclinCheck);
+  TRegister.AddType<TFormInclinCheck, IForm>.LiveTime(ltSingletonNamed);
 //  RegisterClass(TFormInclinCheckPoly);
 //  TRegister.AddType<TFormInclinCheckPoly, IForm>.LiveTime(ltSingletonNamed);
 //  RegisterClass(TFormInclinCheckUni);
 //  TRegister.AddType<TFormInclinCheckUni, IForm>.LiveTime(ltSingletonNamed);
 finalization
-//  GContainer.RemoveModel<TFormInclinCheck>;
+  GContainer.RemoveModel<TFormInclinCheck>;
 ////  GContainer.RemoveModel<TFormInclinCheckPoly>;
 //  GContainer.RemoveModel<TFormInclinCheckUni>;
 end.

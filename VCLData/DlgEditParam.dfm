@@ -38,6 +38,17 @@ object FormEditParam: TFormEditParam
     TabOrder = 0
     OnClick = btExitClick
   end
+  object btAutoScale: TButton
+    Left = 8
+    Top = 284
+    Width = 140
+    Height = 25
+    Anchors = [akLeft, akBottom]
+    Caption = #1040#1074#1090#1086#1084#1072#1089#1096#1090#1072#1073
+    TabOrder = 2
+    Visible = False
+    OnClick = btAutoScaleClick
+  end
   object Painter: TJvInspectorDotNETPainter
     CategoryFont.Charset = DEFAULT_CHARSET
     CategoryFont.Color = clBtnText

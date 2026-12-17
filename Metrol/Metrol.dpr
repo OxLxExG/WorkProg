@@ -38,7 +38,7 @@ uses
   MetrInclin.TrrAndP3 in 'MetrInclin.TrrAndP3.pas',
   MetrAGK in 'MetrAGK.pas' {FormAGK},
   MetrInclin4.Temp.Form in 'MetrInclin4.Temp.Form.pas' {FormMetrInclin4T},
-  MetrGK in 'MetrGK.pas' {FormGK},
+  MetrDTR in 'MetrDTR.pas' {FormDTR},
   MetrInd in 'MetrInd.pas' {FormInd},
   MetrNNK2X in 'MetrNNK2X.pas' {FormNNK2X},
   MetrNNK128 in 'MetrNNK128.pas' {FormNNK128},
@@ -46,7 +46,6 @@ uses
   MetrInclin.Temp.FormPoly in 'MetrInclin.Temp.FormPoly.pas' {FormMetrInclinTP},
   PID in 'PID.pas',
   Metr.UAKI.Ten.PID in 'Metr.UAKI.Ten.PID.pas' {FormPIDsetup},
-  MetrRes in 'MetrRes.pas' {FormRes},
   MetrNNK in 'MetrNNK.pas' {FormNNK},
   MetrBKZ3 in 'MetrBKZ3.pas' {FormBKZ3},
   AutoMetr.Inclin.ChekH in 'AutoMetr.Inclin.ChekH.pas',
@@ -62,7 +61,10 @@ uses
   LuaInclin.Temp.Lin in 'LuaInclin.Temp.Lin.pas',
   TrrInclin.Temp.LinTrainingReport in 'ai\TrrInclin.Temp.LinTrainingReport.pas',
   MetrInclin.CheckForm.Uni in 'MetrInclin.CheckForm.Uni.pas' {FormCheckUni},
-  MetrInclin.VerificationReport in 'ai\MetrInclin.VerificationReport.pas';
+  MetrInclin.VerificationReport in 'ai\MetrInclin.VerificationReport.pas',
+  MetrInclin.CheckForm in 'MetrInclin.CheckForm.pas' {FormInclinCheck},
+  MetrRes in 'MetrRes.pas' {FormRes},
+  MetrGK in 'MetrGK.pas' {FormGK};
 
 {$R *.res}
 

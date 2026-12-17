@@ -17,7 +17,8 @@ uses
   MetaData2.XClasses in 'MetaData2.XClasses.pas',
   MetaData2.XCParser in 'MetaData2.XCParser.pas',
   MetaData2.XBParser in 'MetaData2.XBParser.pas',
-  MetaData2.to1 in 'MetaData2.to1.pas';
+  MetaData2.to1 in 'MetaData2.to1.pas',
+  MetaData2.GlobalDefs in 'MetaData2.GlobalDefs.pas';
 
 function FileMayBeUTF8(const FileName: string): Boolean;
 var
@@ -62,7 +63,7 @@ begin
      until (BytesRead < (High(ArrayBuff) + 1));
 //Below, >= makes ASCII files = UTF-8, which is no problem.
 //Simple > would catch only UTF-8;
-     Result := (YesSequences > NoSequences);
+     Result := (YesSequences > 10) and (YesSequences > NoSequences);
 
    finally
      Stream.Free;
@@ -103,6 +104,12 @@ const
 begin
   try
     if ParamCount < 2 then raise Exception.Create('ParamCount < 2');
+    ///
+//    if not SetCurrentDir('C:\Projects\MPLab\GGKP_SECTOR.X\_I\') then
+//     begin
+//      Writeln('Ќе удалось изменить рабочий каталог.');
+//     end;
+    ///
     ss := TStringList.Create;
     try
      if FileMayBeUTF8(ParamStr(1)) then
@@ -119,7 +126,7 @@ begin
 
      if ParamCount >= 4 then
       begin
-       TheaderFileXParser.Parse(ss);
+       TheaderFileXParser.Parse(ss, GetDefaultConfigDefines(ExtractProjectRoot(GetCurrentDir)));
        a := TheaderFileXParser.GetMetaData;
        TFile.WriteAllBytes(ParamStr(2)+'.bin', a);
        //exit;

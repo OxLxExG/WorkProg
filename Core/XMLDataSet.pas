@@ -7,7 +7,7 @@ interface
 
 
 uses ExtendIntf, DataSetIntf, Container, debug_except, Parser,  JDtools, FileCachImpl,
-     Xml.XMLIntf,  System.IOUtils,
+     Xml.XMLIntf,  System.IOUtils, System.Generics.Collections,
      System.Classes, sysutils, Data.DB, IDataSets, FileDataSet;
 
 type
@@ -63,11 +63,19 @@ type
      Data: IXMLNode;
      tip: Integer;
      Offset: Integer;
+     ArraySize: Integer;
      constructor Create(AOffset: Integer; AData: IXMLNode);
     end;
   private
+    type
+      TCalculatedFrame = record
+        Input, Output: TBytes;
+      end;
+    var
+      FCalculatedFrames: TDictionary<Integer, TCalculatedFrame>;
+      FCalculatedSourceSize: Int64;
     FClcData: IFileData;
-    FCurrClcBuffer: PByte;
+    FCurrClcBuffer: TBytes;
     FCurrClcID: Integer;
 
     FDevice: string;
@@ -86,6 +94,7 @@ type
     function GetIsActive: Boolean;
     function GetClcData: IFileData;
   protected
+    procedure InternalClose; override;
     function GetCalcData(Buffer: PRecBuffer): PByte; override;
     function GetTempDir: string; override;
     function InternalCalcRecBuffer(Buffer: PRecBuffer): Boolean; override;
@@ -97,7 +106,14 @@ type
 
     function TryGetX(const FullName: string; out X: IXMLNode): Boolean;
 
+    destructor Destroy; override;
+    // Caller holds FileData.Lock while the source pointer is in use.
+    function GetCalculatedFrame(RecordIndex: Integer; Input: PByte;
+      out Buffer: TBytes): Boolean;
     procedure CalcData(InBuffer, OurBuffer: Pointer);
+    // Recalculate complete records at explicit DEV offsets, without using CLC.
+    function CalcRecords(FirstRecord: Int64; Count: Integer; out Buffer: TBytes;
+      const IsCancelled: TFunc<Boolean> = nil): Integer;
     property ClcData: IFileData read GetClcData;
 
     property IsActive{Project}: Boolean read GetIsActive;
@@ -116,7 +132,7 @@ type
 
 implementation
 
-uses tools;
+uses tools, System.Math;
 
 { TXMLDataSetDef }
 
@@ -206,9 +222,15 @@ end;
 
 constructor TXMLDataSet.TInternalCalcData.Create(AOffset: Integer; AData: IXMLNode);
 begin
+  Data := nil;
+  tip := 0;
+  ArraySize := 0;
+  Offset := AOffset;
+  if not Assigned(AData) then Exit;
   Data := AData.AttributeNodes[AT_VALUE];
   tip := AData.Attributes[AT_TIP];
-  Offset := AOffset;
+  if AData.ParentNode.HasAttribute(AT_ARRAY) then
+    ArraySize := AData.ParentNode.Attributes[AT_ARRAY];
 end;
 
 { TXMLDataSet }
@@ -250,18 +272,22 @@ begin
 end;
 
 function TXMLDataSet.GetCalcData(Buffer: PRecBuffer): PByte;
+var
+  Source: IFileData;
+  P: Pointer;
 begin
-  if FCurrClcID = Buffer.ID then Exit(FCurrClcBuffer)
-  else
+  Result := nil;
+  if (Buffer.ID <= 0) or (CalcDataLen = 0) then Exit;
+  Source := ClcData;
+  Source.Lock;
   try
-   if ClcData.Read(CalcDataLen, Pointer(Result), Int64(Buffer.ID-1)*Int64(CalcDataLen)) <> CalcDataLen then Result := nil
-   else
-    begin
-     FCurrClcBuffer := Result;
-     FCurrClcID := Buffer.ID;
-    end;
-  except
-    Result := nil;
+    if Source.Read(CalcDataLen, P, Int64(Buffer.ID - 1) * CalcDataLen) <> CalcDataLen then Exit;
+    // A writer can unmap the file after unlocking; retain an owned copy.
+    SetLength(FCurrClcBuffer, CalcDataLen);
+    Move(P^, FCurrClcBuffer[0], CalcDataLen);
+    Result := @FCurrClcBuffer[0];
+  finally
+    Source.UnLock;
   end;
 end;
 
@@ -310,13 +336,18 @@ procedure TXMLDataSet.CreateFieldDefs(AXMLSection: IXMLNode; AObjectFields: Bool
   procedure AddFieldDef(n: IXMLNode; fs: TFieldDefs);
    var
     f: TFileFieldDef;
-    sz, aq, off, arsz: Integer;
+    sz, aq, off, arsz, StorageSize: Integer;
     ft: TFieldType;
   begin
     f := TFileFieldDef(fs.AddFieldDef);
 
     sz := TPars.VarTypeToLength(n.Attributes[AT_TIP]);
     ft := TPars.VarTypeToDBField(n.Attributes[AT_TIP]);
+    arsz := 0;
+    if n.ParentNode.HasAttribute(AT_ARRAY) then
+      arsz := n.ParentNode.Attributes[AT_ARRAY];
+    StorageSize := sz;
+    if arsz > 0 then StorageSize := sz * arsz;
     if n.HasAttribute(AT_AQURICY) then aq := n.Attributes[AT_AQURICY] else aq := 0;
 
     // смещение в файловом буфере
@@ -325,7 +356,9 @@ procedure TXMLDataSet.CreateFieldDefs(AXMLSection: IXMLNode; AObjectFields: Bool
       begin
      // смещение в буфере DataSet
        off := ClcOffset;
-       inc(ClcOffset, sz);
+       if (StorageSize <= 0) or (Int64(ClcOffset) + StorageSize > High(Word)) then
+         raise EDatabaseError.Create('Calculated record is too large');
+       inc(ClcOffset, StorageSize);
        f.CalcField := True;
       end
       // ХЗ
@@ -442,7 +475,7 @@ begin
     root := FindDev(root, ModulAdress);
     root := root.ChildNodes.FindNode(Section);
     FXMLSection := root;
-    ParserData := TPars.FindParserData(FXMLSection, false);
+    ParserData := TPars.FindParserData(FXMLSection, True);
     // bind to meta data
     SetLength(FInternalCalcData, 0);
     for i := 0 to FieldDefList.Count-1 do
@@ -460,11 +493,57 @@ end;
 
 //var
 // dddddfirst: Boolean;
+destructor TXMLDataSet.Destroy;
+begin
+  inherited;
+  FCalculatedFrames.Free;
+end;
+
+procedure TXMLDataSet.InternalClose;
+begin
+  if Assigned(FCalculatedFrames) then FCalculatedFrames.Clear;
+  FCalculatedSourceSize := 0;
+  inherited;
+end;
+
+function TXMLDataSet.GetCalculatedFrame(RecordIndex: Integer; Input: PByte;
+  out Buffer: TBytes): Boolean;
+var
+  Frame: TCalculatedFrame;
+begin
+  Result := False;
+  if (Input = nil) or (RecordIndex < 0) or (RecordLength <= 0) or
+    (CalcDataLen = 0) then Exit;
+  if not Assigned(FCalculatedFrames) then
+    FCalculatedFrames := TDictionary<Integer, TCalculatedFrame>.Create;
+  if FileData.Size < FCalculatedSourceSize then FCalculatedFrames.Clear;
+  FCalculatedSourceSize := FileData.Size;
+  if FCalculatedFrames.TryGetValue(RecordIndex, Frame) and
+    (Length(Frame.Input) = RecordLength) and
+    (Length(Frame.Output) = CalcDataLen) and
+    CompareMem(@Frame.Input[0], Input, RecordLength) then
+  begin
+    Buffer := Copy(Frame.Output);
+    Exit(True);
+  end;
+  if not Assigned(XMLSection) then Exit;
+  // Copy the input before executing scripts; keep the cached buffers private.
+  Frame.Input := nil;
+  Frame.Output := nil;
+  SetLength(Frame.Input, RecordLength);
+  Move(Input^, Frame.Input[0], RecordLength);
+  SetLength(Frame.Output, CalcDataLen);
+  CalcData(@Frame.Input[0], @Frame.Output[0]);
+  FCalculatedFrames.AddOrSetValue(RecordIndex, Frame);
+  Buffer := Copy(Frame.Output);
+  Result := True;
+end;
+
 procedure TXMLDataSet.CalcData(InBuffer, OurBuffer: Pointer);
  var
   d: TInternalCalcData;
 begin
-   TPars.SetData(ParserData, InBuffer, false);
+   TPars.SetData(ParserData, InBuffer, True);
 //  if not dddddfirst then
    begin
     Script.Execute(Section, FModul);
@@ -474,8 +553,54 @@ begin
   for d in FInternalCalcData do
    begin
     if Assigned(d.Data) then
-      TPars.FromVar(d.Data.NodeValue, d.tip, Pbyte(OurBuffer) + d.Offset);
+      if d.ArraySize > 0 then
+      begin
+        FillChar((PByte(OurBuffer) + d.Offset)^,
+          d.ArraySize * TPars.VarTypeToLength(d.tip), 0);
+        TPars.FromVar(string(d.Data.NodeValue), d.tip, d.ArraySize,
+          PByte(OurBuffer) + d.Offset);
+      end
+      else
+        TPars.FromVar(d.Data.NodeValue, d.tip, PByte(OurBuffer) + d.Offset);
    end;
+end;
+
+function TXMLDataSet.CalcRecords(FirstRecord: Int64; Count: Integer;
+  out Buffer: TBytes; const IsCancelled: TFunc<Boolean>): Integer;
+var
+  Source: IFileData;
+  Input: PByte;
+  Available, ReadBytes, CalcLength: Integer;
+begin
+  Result := 0;
+  Buffer := nil;
+  CalcLength := CalcDataLen;
+  if (FirstRecord < 0) or (Count <= 0) then Exit;
+  if (RecordLength <= 0) or (CalcLength <= 0) then
+    raise EDatabaseError.Create('Invalid device or calculated record length');
+  Count := Min(Count, MaxInt div Max(RecordLength, CalcLength));
+  Source := FileData;
+  Source.Lock;
+  try
+    if FirstRecord >= Source.Size div RecordLength then Exit;
+    Count := Min(Int64(Count), Source.Size div RecordLength - FirstRecord);
+    if not Assigned(XMLSection) then Exit;
+    ReadBytes := Source.Read(Count * RecordLength, Pointer(Input), FirstRecord * RecordLength);
+    Available := ReadBytes div RecordLength;
+    if Available = 0 then
+      raise EDatabaseError.Create('Cannot read a complete device record');
+    SetLength(Buffer, Available * CalcLength);
+    // Fresh zeroed slots also terminate strings shorter than the previous value.
+    while Result < Available do
+    begin
+      if Assigned(IsCancelled) and IsCancelled() then Break;
+      CalcData(Input + Result * RecordLength, @Buffer[Result * CalcLength]);
+      Inc(Result);
+    end;
+    SetLength(Buffer, Result * CalcLength);
+  finally
+    Source.UnLock;
+  end;
 end;
 
 function TXMLDataSet.InternalCalcRecBuffer(Buffer: PRecBuffer): Boolean;

@@ -573,13 +573,13 @@ end;
 
 function TDataSetFactory.GetDataSet: TDataSet;
 begin
-  if not Assigned(FIDataSet) then DataSetDef.TryGet(FIDataSet);
+  if not Assigned(FIDataSet) then DataSetDef.CreateNew(FIDataSet, False);
   Result := FIDataSet.DataSet;
 end;
 
 function TDataSetFactory.GetIDataSet: IDataSet;
 begin
-  if not Assigned(FIDataSet) then DataSetDef.TryGet(FIDataSet);
+  if not Assigned(FIDataSet) then DataSetDef.CreateNew(FIDataSet, False);
   Result := FIDataSet;
 end;
 

@@ -63,6 +63,7 @@ type
   public
     constructor Create; override;
     constructor CreateUser(const FileName: string);
+    procedure Truncate;
     destructor Destroy; override;
     property Cash: TFileMappingCash read FCash implements ICashedData;
     property S_Write: Integer read FS_Write write SetS_Write;
@@ -342,20 +343,20 @@ end;
 /// </summary>
 function TFileData.Write(Count: Integer; PData: Pointer; From: Int64 = -1; doBind: Boolean = True): Integer;
 begin
-//  if not FSinc.BeginWrite then raise Exception.Create('Error Message FSinc.BeginWrite');
-//  Lock;
-//  try
-  if Assigned(FCash) then
-    FreeAndNil(FCash);
-  if From >= 0 then
-    FFile.Position := From;
-  Result := FFile.Write(PData^, Count);
+  if Count <= 0 then Exit(0);
+  // Readers hold this lock while using pointers returned by Read.
+  Lock;
+  try
+    if Assigned(FCash) then
+      FreeAndNil(FCash);
+    if From >= 0 then
+      FFile.Position := From;
+    Result := FFile.Write(PData^, Count);
+  finally
+    UnLock;
+  end;
   if doBind then
     S_Write := Result;
-//  finally
-//   UnLock;
-//   FSinc.EndWrite;
-//  end;
 end;
 
 function TFileData.GetDataSize: Int64;
@@ -387,6 +388,18 @@ end;
 //begin
 //  TBindings.Notify(Self, GetItemName);
 //end;
+
+procedure TFileData.Truncate;
+begin
+  Lock;
+  try
+    FreeAndNil(FCash);
+    FFile.Size := 0;
+    FFile.Position := 0;
+  finally
+    UnLock;
+  end;
+end;
 
 procedure TFileData.SetS_Write(const Value: Integer);
 begin

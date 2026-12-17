@@ -125,7 +125,20 @@ type
 
 implementation
 
+uses System.DateUtils;
+
 {$R *.dfm}
+
+procedure WriteCurrentUnixTimeMSB(Dest: PByte);
+var
+  Timestamp: UInt32;
+begin
+  Timestamp := UInt32(DateTimeToUnix(TTimeZone.Local.ToUniversalTime(Now)));
+  Dest[0] := Byte(Timestamp shr 24);
+  Dest[1] := Byte(Timestamp shr 16);
+  Dest[2] := Byte(Timestamp shr 8);
+  Dest[3] := Byte(Timestamp);
+end;
 
 
 procedure PatchTeeCart(c: TChart);
@@ -254,10 +267,13 @@ procedure TGraphCartForm.cmd12MetrSave(mtr: Pbyte; n: Integer);
   a: Tarray<Byte>;
 begin
   d := GetDevice as ILowLevelDeviceIO;
+  if n < 128 then
+    raise ENeedDialogException.Create('Metrology data must contain at least 128 bytes');
   SetLength(a, n + 3);
   PCartRecEmpty(a).adr := $12;
   PCartRecEmpty(a).len := n+5;
   move(mtr^, a[3], n);
+  WriteCurrentUnixTimeMSB(@a[3 + 124]);
   d.SendROW(a, n+3,  procedure(p: Pointer; n: integer)
   begin
     PostMessage(Self.Handle, METROL_SAVE_OK_MESSAGE, n, n);
@@ -520,12 +536,16 @@ end;
 procedure TGraphCartForm.btZeroClick(Sender: TObject);
  var
   d: ILowLevelDeviceIO;
-  r: TCartRecEmpty;
+  r: packed record
+    Header: TCartRecEmpty;
+    Timestamp: array[0..3] of Byte;
+  end;
 begin
   d := GetDevice as ILowLevelDeviceIO;
-  r.adr := $1A;
-  r.len := 5;
-  d.SendROW(@r, 3, procedure(p: Pointer; n: integer)
+  r.Header.adr := $1A;
+  r.Header.len := SizeOf(r) + 2;
+  WriteCurrentUnixTimeMSB(@r.Timestamp[0]);
+  d.SendROW(@r, SizeOf(r), procedure(p: Pointer; n: integer)
   begin
     if n <> 3 then raise ENeedDialogException.Create('Команда 0 не выполнена');
   end, 2047);

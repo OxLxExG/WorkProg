@@ -286,7 +286,6 @@ object GraphCartForm: TGraphCartForm
     Align = alClient
     BevelOuter = bvNone
     TabOrder = 4
-    ExplicitHeight = 124
     DefaultCanvas = 'TTeeCanvas3D'
     ColorPaletteIndex = 13
   end
@@ -296,8 +295,5 @@ object GraphCartForm: TGraphCartForm
     Width = 624
     Height = 19
     Panels = <>
-    ExplicitLeft = 320
-    ExplicitTop = 264
-    ExplicitWidth = 0
   end
 end

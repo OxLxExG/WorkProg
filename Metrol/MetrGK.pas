@@ -270,7 +270,6 @@ begin
 //  AddToNCMenu('Параметры метрологии...', NParamClick);
   FAutomatMetrology := TGKAuto.Create(Self);
   FAutomatMetrology.Report := AutoReport;
-  PatchTeeCart(chart);
 end;
 
 procedure TFormGK.TreeAddToSelection(Sender: TBaseVirtualTree; Node: PVirtualNode);

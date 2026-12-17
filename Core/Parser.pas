@@ -154,6 +154,7 @@ class procedure TPars.FromVar(const DataArr: string; vt, arr_len: Integer; pOutD
   s: string;
   n: Integer;
   p: PByte;
+  Value: Double;
 begin
   a := DataArr.Split([' '], TStringSplitOptions.ExcludeEmpty);
   if Length(a) > arr_len then
@@ -166,7 +167,15 @@ begin
   n := VarTypeToLength(vt);
   for s in a do
    begin
-    FromVar(s, vt, p);
+    if (vt = varSingle) or (vt = varDouble) then
+    begin
+      // Lua/XML arrays use a decimal point regardless of the Windows locale.
+      if not TryStrToFloat(s, Value, TFormatSettings.Invariant) then
+        Value := StrToFloat(s);
+      FromVar(Value, vt, p);
+    end
+    else
+      FromVar(s, vt, p);
     inc(p,n);
    end;
 end;
@@ -899,7 +908,7 @@ class procedure TPars.SetData(const value: TArray<TParserData>; const Data: PByt
  var
   v: TParserData;
 begin
-  for v in value do v.SetData(Data);
+  for v in value do v.SetData(Data, ParsArray);
 end;
 
 class procedure TPars.SetInfo(node: IXMLNode; Info: PByte; InfoLen: integer; hev: THackEvent = nil);
@@ -1082,8 +1091,15 @@ begin
     NoPowerCnt := 0;
     NoPowerLen := 0;
   CurIndex := 0;
+
+  if not Assigned(node) then
+    raise Exception.Create('TPars.SetInfo: Переданный узел XML (node) равен nil!');
 //  Dec(InfoLen, CASZ); Inc(Info, CASZ); // parse cmdadr
+ try
   Add(node, Info, InfoLen); // указывает на тип - структуру
+  except
+  on E: Exception do TDebug.DoException(E);
+ end;
 end;
                       //   указывает на device
 {class procedure TPars.SetMetr(node: IXMLNode; ExeSc: IXmlScript; ExecSetup: Boolean);
@@ -1316,6 +1332,7 @@ begin
   tip := TPars.VarTypeToType(n.Attributes[AT_TIP]);
   index := n.Attributes[AT_INDEX];
   if IsWord then index := index *2;
+  ArraySize := 0;
   if n.ParentNode.HasAttribute(AT_ARRAY) then ArraySize := n.ParentNode.Attributes[AT_ARRAY];
   Value := n.AttributeNodes[AT_VALUE];
 end;

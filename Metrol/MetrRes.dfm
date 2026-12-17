@@ -74,6 +74,8 @@ object FormRes: TFormRes
       TreeOptions.SelectionOptions = [toExtendedFocus, toFullRowSelect]
       OnAddToSelection = TreeAddToSelection
       OnGetText = TreeGetText
+      Touch.InteractiveGestures = [igPan, igPressAndTap]
+      Touch.InteractiveGestureOptions = [igoPanSingleFingerHorizontal, igoPanSingleFingerVertical, igoPanInertia, igoPanGutter, igoParentPassthrough]
       Columns = <
         item
           MaxWidth = 100
